@@ -746,7 +746,9 @@ class ControlPanelUI:
         if not accounts:
             lines.append(lex.cp_accounts_hub_empty_hint)
         lines.append(
-            f"{RICH_SPACER_MENU}\n\n---\n*👤 Аккаунтов: {len(accounts)} | Google AI Pro*"
+            f"{RICH_SPACER_MENU}\n\n---\n*"
+            + lex.cp_accounts_hub_footer.format(count=len(accounts))
+            + "*"
         )
         return "\n".join(lines), build_paginated_accounts_keyboard(lex, accounts, page)
 
@@ -897,7 +899,11 @@ class ControlPanelUI:
             )
 
         lines.append(
-            f"{RICH_SPACER_MENU}\n\n---\n*🖥 Серверов: {total} | 📄 {curr_page + 1}/{max_page + 1}*"
+            f"{RICH_SPACER_MENU}\n\n---\n*"
+            + lex.cp_hosts_hub_footer.format(
+                total=total, page=curr_page + 1, total_pages=max_page + 1
+            )
+            + "*"
         )
         rows.append([Button.inline(lex.btn_cp_back_to_dashboard, b"cp:refresh")])
         await self._safe_edit_event(event, "\n".join(lines), rows)

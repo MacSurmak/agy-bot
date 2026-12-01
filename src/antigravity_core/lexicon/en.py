@@ -423,4 +423,10 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_ws_clear_staged_media="🗑 Discard Files",
     ws_toast_staged_media_cleared="Attached files discarded.",
     ws_staged_media_default_prompt="Analyze the attached files.",
+    cp_accounts_hub_footer="👤 Accounts: {count} | Google AI Pro",
+    cp_hosts_hub_footer="🖥 Servers: {total} | 📄 {page}/{total_pages}",
+    trace_live_footer="⏱ {elapsed_sec:.1f}s | {static_footer}",
+    trace_final_footer="⏱ {duration_sec:.1f}s | ⚙ steps: {steps_count} | {static_footer}",
+    dashboard_stats_table_header="| Workers | Servers | Tasks | Sensors |",
+    dashboard_stats_table_row="| `{warm_count}` RAM · `{running_count}` busy | 🟢 `{online_hosts}/{total_hosts}` | `{tasks_count}` | `{sensors_count}` |",
 )

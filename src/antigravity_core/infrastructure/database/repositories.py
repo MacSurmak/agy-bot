@@ -189,7 +189,7 @@ class SettingsRepository:
                 lang_row = SystemSettingRow(
                     key="ui_language",
                     value_json="ru",
-                    description="Язык интерфейса Telegram (ru / en).",
+                    description="Telegram UI language (ru / en).",
                     updated_at=now,
                 )
                 session.add(lang_row)

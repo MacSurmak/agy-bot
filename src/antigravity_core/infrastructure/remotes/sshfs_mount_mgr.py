@@ -1254,7 +1254,7 @@ class RemoteMountManager:
                 topic_id=topic_id,
                 raw_target=spec.raw_target,
                 explicit_port=spec.ssh_port,
-                action_summary=f"Чтение защищённого файла {spec.remote_path}",
+                action_summary=f"Read protected file {spec.remote_path}",
                 diff_or_cmd_preview=f"sudo cat {spec.remote_path}",
             )
             requires_sudo_write = not is_root
@@ -1427,7 +1427,7 @@ class RemoteMountManager:
                 topic_id=topic_id,
                 raw_target=spec.raw_target,
                 explicit_port=spec.ssh_port,
-                action_summary=f"Запись системного файла {spec.remote_path}",
+                action_summary=f"Write system file {spec.remote_path}",
                 diff_or_cmd_preview=diff_preview,
             )
 

@@ -430,4 +430,10 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_ws_clear_staged_media="🗑 Отменить файлы",
     ws_toast_staged_media_cleared="Прикрепленные файлы отменены.",
     ws_staged_media_default_prompt="Проанализируй прикрепленные файлы.",
+    cp_accounts_hub_footer="👤 Аккаунтов: {count} | Google AI Pro",
+    cp_hosts_hub_footer="🖥 Серверов: {total} | 📄 {page}/{total_pages}",
+    trace_live_footer="⏱ {elapsed_sec:.1f}с | {static_footer}",
+    trace_final_footer="⏱ {duration_sec:.1f}с | ⚙ шагов: {steps_count} | {static_footer}",
+    dashboard_stats_table_header="| Воркеры | Серверы | Задачи | Сенсоры |",
+    dashboard_stats_table_row="| `{warm_count}` RAM · `{running_count}` раб. | 🟢 `{online_hosts}/{total_hosts}` | `{tasks_count}` | `{sensors_count}` |",
 )

@@ -627,7 +627,9 @@ def build_live_progress_rich_html_pages(
 ) -> list[str]:
     short_header = lex.live_progress_header.split("(")[0].strip()
     static_footer = f"🧠 {model_slug} | 👤 {account_slug}"
-    active_footer = f"⏱ {elapsed_sec:.1f}с | {static_footer}"
+    active_footer = lex.trace_live_footer.format(
+        elapsed_sec=elapsed_sec, static_footer=static_footer
+    )
     all_blocks = _build_all_untruncated_blocks(
         lex=lex,
         limits=limits,
@@ -658,10 +660,10 @@ def build_final_trace_rich_html_pages(
         return []
     short_header = lex.trace_completed_header.split("(")[0].strip()
     static_footer = f"🧠 {model_slug} | 👤 {account_slug}"
-    active_footer = (
-        f"⏱ {result.turn_delta_duration_sec:.1f}с | "
-        f"⚙ шагов: {len(result.tool_calls)} | "
-        f"{static_footer}"
+    active_footer = lex.trace_final_footer.format(
+        duration_sec=result.turn_delta_duration_sec,
+        steps_count=len(result.tool_calls),
+        static_footer=static_footer,
     )
     all_blocks = _build_all_untruncated_blocks(
         lex=lex,
@@ -1085,7 +1087,7 @@ def render_Formatted_response_chunks(
             chunk_tpl = (
                 lex.response_chunk_bar
                 if lex is not None
-                else "📄 Часть {idx} из {total}"
+                else "📄 Part {idx}/{total}"
             )
             bar_text = make_wide_single_line_bar(
                 chunk_tpl.format(idx=idx, total=total_chunks)
@@ -1244,13 +1246,16 @@ def render_control_panel_dashboard(
             warm_count=warm_count, running_count=running_count
         ),
         "",
-        "| Воркеры | Серверы | Задачи | Сенсоры |"
-        if settings.ui_language == "ru"
-        else "| Workers | Servers | Tasks | Sensors |",
+        lex.dashboard_stats_table_header,
         "| :--- | :---: | :---: | :---: |",
-        f"| `{warm_count}` RAM · `{running_count}` раб. | 🟢 `{online_hosts}/{len(hosts)}` | `{len(tasks)}` | `{len(active_sensors)}` |"
-        if settings.ui_language == "ru"
-        else f"| `{warm_count}` RAM · `{running_count}` busy | 🟢 `{online_hosts}/{len(hosts)}` | `{len(tasks)}` | `{len(active_sensors)}` |",
+        lex.dashboard_stats_table_row.format(
+            warm_count=warm_count,
+            running_count=running_count,
+            online_hosts=online_hosts,
+            total_hosts=len(hosts),
+            tasks_count=len(tasks),
+            sensors_count=len(active_sensors),
+        ),
     ]
     accounts_by_slug = {a.slug: a.display_email for a in accounts}
     warm_snaps = [s for s in pool_snapshots if s.is_warm]

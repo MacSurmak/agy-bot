@@ -826,7 +826,7 @@ class KeyringProfileManager:
         summary = self._sanitize_tui_output(accumulated)
         return (
             None,
-            f"Не удалось получить ссылку OAuth из agy PTY. Вывод: {summary or '<пусто>'}",
+            f"Failed to extract OAuth URL from agy PTY. Output: {summary if summary else '<empty>'}",
         )
 
     async def try_complete_remote_oauth_flow(
@@ -835,7 +835,7 @@ class KeyringProfileManager:
         clean_code = verification_code.strip()
         if not clean_code:
             self._cleanup_oauth_pty(pending.process, pending.pty_master_fd)
-            return False, "Код подтверждения не может быть пустым."
+            return False, "Verification code cannot be empty."
 
         env = await self.ensure_account_bus(pending.account)
         poll_interval = self._cfg.runtime.dbus_socket_poll_interval_sec
@@ -918,7 +918,7 @@ class KeyringProfileManager:
 
         if not backed_up:
             summary = self._sanitize_tui_output(accumulated)
-            return False, f"Вход OAuth не завершился. Вывод: {summary or '<пусто>'}"
+            return False, f"OAuth login did not complete. Output: {summary if summary else '<empty>'}"
         return True, ""
 
     async def shutdown_all(self) -> None:

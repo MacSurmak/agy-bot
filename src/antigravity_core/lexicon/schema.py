@@ -332,3 +332,11 @@ class UiLexicon:
     btn_ws_clear_staged_media: str
     ws_toast_staged_media_cleared: str
     ws_staged_media_default_prompt: str
+
+    # Control Panel & Formatter Footers / Table Headers
+    cp_accounts_hub_footer: str
+    cp_hosts_hub_footer: str
+    trace_live_footer: str
+    trace_final_footer: str
+    dashboard_stats_table_header: str
+    dashboard_stats_table_row: str
