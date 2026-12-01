@@ -12,7 +12,10 @@ from antigravity_core.config.dynamic_settings import (
 )
 from antigravity_core.domain.enums import (
     ExecutionMode,
+    HostArch,
+    HostPrivilegeMode,
     NotifyPolicy,
+    RtkPolicy,
     ScheduleKind,
     SensorKind,
     SensorTriggerCondition,
@@ -31,6 +34,7 @@ from antigravity_core.domain.models import (
     RemoteHost,
     ScheduledTask,
     SshCredential,
+    SshIdentity,
     TopicSession,
 )
 from antigravity_core.infrastructure.database.engine import DatabaseManager
@@ -43,6 +47,7 @@ from antigravity_core.infrastructure.database.tables import (
     RemoteHostRow,
     ScheduledTaskRow,
     SshCredentialRow,
+    SshIdentityRow,
     SystemSettingRow,
     TopicSessionRow,
 )
@@ -71,6 +76,22 @@ def _map_account(row: GoogleAccountRow) -> GoogleAccount:
     )
 
 
+def _map_ssh_identity(row: SshIdentityRow) -> SshIdentity:
+    return SshIdentity(
+        id=row.id,
+        slug=row.slug,
+        username=row.username,
+        private_key_path=row.private_key_path,
+        default_sudo_password_enc=(
+            bytes(row.default_sudo_password_enc)
+            if row.default_sudo_password_enc is not None
+            else None
+        ),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
 def _map_remote_host(row: RemoteHostRow) -> RemoteHost:
     return RemoteHost(
         id=row.id,
@@ -83,6 +104,18 @@ def _map_remote_host(row: RemoteHostRow) -> RemoteHost:
         rule_file_path=row.rule_file_path,
         auto_mount_enabled=row.auto_mount_enabled,
         jump_host=row.jump_host,
+        identity_id=row.identity_id,
+        sudo_password_override_enc=(
+            bytes(row.sudo_password_override_enc)
+            if row.sudo_password_override_enc is not None
+            else None
+        ),
+        sudo_auto_approve=row.sudo_auto_approve,
+        privilege_mode=HostPrivilegeMode(row.privilege_mode),
+        arch=HostArch(row.arch),
+        rtk_policy=RtkPolicy(row.rtk_policy),
+        rtk_version=row.rtk_version,
+        rtk_checked_at=row.rtk_checked_at,
     )
 
 
@@ -513,6 +546,11 @@ class RemoteHostRepository:
                 await session.flush()
                 return _map_remote_host(existing)
 
+            default_priv = (
+                HostPrivilegeMode.ROOT_DIRECT.value
+                if ssh_user == "root"
+                else HostPrivilegeMode.SUDO_PASSWORD.value
+            )
             row = RemoteHostRow(
                 alias=alias,
                 hostname_or_ip=hostname_or_ip,
@@ -523,8 +561,66 @@ class RemoteHostRepository:
                 rule_file_path=rule_file_path,
                 auto_mount_enabled=auto_mount_enabled,
                 jump_host=jump_host,
+                identity_id=None,
+                sudo_password_override_enc=None,
+                sudo_auto_approve=False,
+                privilege_mode=default_priv,
+                arch=HostArch.X86_64.value,
+                rtk_policy=RtkPolicy.MANAGED.value,
+                rtk_version=None,
+                rtk_checked_at=None,
             )
             session.add(row)
+            await session.flush()
+            return _map_remote_host(row)
+
+    async def update_host_capabilities(
+        self,
+        alias: str,
+        privilege_mode: HostPrivilegeMode,
+        arch: HostArch,
+        rtk_version: str | None,
+        rtk_checked_at: datetime,
+    ) -> RemoteHost:
+        async with self._db.session() as session:
+            stmt = select(RemoteHostRow).where(RemoteHostRow.alias == alias)
+            row = (await session.scalars(stmt)).first()
+            if row is None:
+                raise DatabaseIntegrityError(
+                    f"RemoteHost alias='{alias}' does not exist."
+                )
+            row.privilege_mode = privilege_mode.value
+            row.arch = arch.value
+            row.rtk_version = rtk_version
+            row.rtk_checked_at = rtk_checked_at
+            await session.flush()
+            return _map_remote_host(row)
+
+    async def set_sudo_auto_approve(
+        self, alias: str, enabled: bool
+    ) -> RemoteHost:
+        async with self._db.session() as session:
+            stmt = select(RemoteHostRow).where(RemoteHostRow.alias == alias)
+            row = (await session.scalars(stmt)).first()
+            if row is None:
+                raise DatabaseIntegrityError(
+                    f"RemoteHost alias='{alias}' does not exist."
+                )
+            row.sudo_auto_approve = enabled
+            await session.flush()
+            return _map_remote_host(row)
+
+    async def set_rtk_policy(
+        self, alias: str, policy: RtkPolicy
+    ) -> RemoteHost:
+        async with self._db.session() as session:
+            stmt = select(RemoteHostRow).where(RemoteHostRow.alias == alias)
+            row = (await session.scalars(stmt)).first()
+            if row is None:
+                raise DatabaseIntegrityError(
+                    f"RemoteHost alias='{alias}' does not exist."
+                )
+            row.rtk_policy = policy.value
             await session.flush()
             return _map_remote_host(row)
 
@@ -548,6 +644,80 @@ class RemoteHostRepository:
                 delete(RemoteHostRow).where(RemoteHostRow.alias == alias)
             )
             await session.flush()
+
+
+class SshIdentityRepository:
+    """Manages reusable 3NF SSH user profiles (key path + optional default sudo password)."""
+
+    def __init__(self, db: DatabaseManager) -> None:
+        self._db = db
+
+    async def list_identities(self) -> list[SshIdentity]:
+        async with self._db.session() as session:
+            stmt = select(SshIdentityRow).order_by(SshIdentityRow.slug.asc())
+            rows = (await session.scalars(stmt)).all()
+            return [_map_ssh_identity(r) for r in rows]
+
+    async def get_by_id(self, identity_id: int) -> SshIdentity | None:
+        async with self._db.session() as session:
+            stmt = select(SshIdentityRow).where(SshIdentityRow.id == identity_id)
+            row = (await session.scalars(stmt)).first()
+            return _map_ssh_identity(row) if row is not None else None
+
+    async def get_by_slug(self, slug: str) -> SshIdentity | None:
+        async with self._db.session() as session:
+            stmt = select(SshIdentityRow).where(SshIdentityRow.slug == slug)
+            row = (await session.scalars(stmt)).first()
+            return _map_ssh_identity(row) if row is not None else None
+
+    async def upsert_identity(
+        self,
+        slug: str,
+        username: str,
+        private_key_path: str,
+        default_sudo_password_enc: bytes | None,
+    ) -> SshIdentity:
+        now = datetime.now(tz=UTC)
+        async with self._db.session() as session:
+            stmt = select(SshIdentityRow).where(SshIdentityRow.slug == slug)
+            existing = (await session.scalars(stmt)).first()
+            if existing is not None:
+                existing.username = username
+                existing.private_key_path = private_key_path
+                existing.default_sudo_password_enc = default_sudo_password_enc
+                existing.updated_at = now
+                await session.flush()
+                return _map_ssh_identity(existing)
+
+            row = SshIdentityRow(
+                slug=slug,
+                username=username,
+                private_key_path=private_key_path,
+                default_sudo_password_enc=default_sudo_password_enc,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            await session.flush()
+            return _map_ssh_identity(row)
+
+    async def delete_identity(self, slug: str) -> None:
+        async with self._db.session() as session:
+            await session.execute(
+                delete(SshIdentityRow).where(SshIdentityRow.slug == slug)
+            )
+            await session.flush()
+
+    @staticmethod
+    def resolve_sudo_password_enc(
+        host: RemoteHost, identity: SshIdentity | None
+    ) -> bytes | None:
+        """Resolves effective encrypted sudo password: host override first, then identity default."""
+        if host.sudo_password_override_enc is not None:
+            return host.sudo_password_override_enc
+        if identity is not None:
+            return identity.default_sudo_password_enc
+        return None
 
 
 class SshCredentialRepository:

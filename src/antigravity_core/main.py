@@ -34,6 +34,7 @@ from antigravity_core.infrastructure.database.repositories import (
     SessionRepository,
     SettingsRepository,
     SshCredentialRepository,
+    SshIdentityRepository,
     TopicRepository,
 )
 from antigravity_core.infrastructure.keyring.dbus_profile_mgr import (
@@ -44,6 +45,7 @@ from antigravity_core.infrastructure.media.mtproto_media import (
     TelethonForumGateway,
 )
 from antigravity_core.infrastructure.process_ownership import as_agent_identity
+from antigravity_core.infrastructure.remotes.rtk_manager import RtkManager
 from antigravity_core.infrastructure.remotes.sshfs_mount_mgr import RemoteMountManager
 from antigravity_core.logging_setup import configure_loguru
 from antigravity_core.presentation.control_panel_ui import ControlPanelUI
@@ -106,6 +108,7 @@ async def run_service(static_config: StaticConfig) -> None:
     settings_repo = SettingsRepository(db_mgr)
     account_repo = AccountRepository(db_mgr)
     host_repo = RemoteHostRepository(db_mgr)
+    identity_repo = SshIdentityRepository(db_mgr)
     cred_repo = SshCredentialRepository(db_mgr)
     topic_repo = TopicRepository(db_mgr)
     session_repo = SessionRepository(db_mgr)
@@ -131,6 +134,13 @@ async def run_service(static_config: StaticConfig) -> None:
     mount_mgr = RemoteMountManager(static_config)
     mount_mgr.install_runtime_wrappers()
     await mount_mgr.ensure_local_ssh_keypair()
+    default_ssh_key_path = str(
+        (static_config.paths.agy_home_dir / ".ssh" / "id_ed25519").resolve()
+    )
+    rtk_manager = RtkManager(
+        host_repo=host_repo,
+        default_private_key_path=default_ssh_key_path,
+    )
     hosts = await host_repo.list_hosts()
     synced_hosts = []
     for host in hosts:
@@ -256,8 +266,10 @@ async def run_service(static_config: StaticConfig) -> None:
         settings_repo=settings_repo,
         account_repo=account_repo,
         host_repo=host_repo,
+        identity_repo=identity_repo,
         cred_repo=cred_repo,
         access_repo=access_repo,
+        rtk_manager=rtk_manager,
     )
     ipc_server.set_host_tools_onboarding_callback(
         control_panel_ui.run_host_tools_onboarding_prompt
@@ -292,6 +304,7 @@ async def run_service(static_config: StaticConfig) -> None:
     await control_panel_ui.render_and_pin_dashboard(recreate_at_bottom=False)
     enabled_accounts = await account_repo.list_enabled_accounts()
     cli_inspector.start_background_prewarm(enabled_accounts)
+    rtk_manager.start_periodic_updater()
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -303,6 +316,7 @@ async def run_service(static_config: StaticConfig) -> None:
         await _wait_with_mtproto_watchdog(client, stop_event)
     finally:
         logger.info("Shutting down Antigravity Telegram Core...")
+        await rtk_manager.stop_periodic_updater()
         await sensor_service.stop()
         await scheduler_service.stop()
         await ipc_server.stop()

@@ -232,7 +232,8 @@ def build_default_model_groups_keyboard(
     models: list[str],
     current_model: str,
 ) -> list[list[Button]]:
-    groups = group_models_by_family(models[: limits.models_menu_display_limit])
+    _ = limits
+    groups = group_models_by_family(models)
     rows: list[list[Button]] = []
     for idx, (family_label, variants) in enumerate(groups):
         if len(variants) == 1:

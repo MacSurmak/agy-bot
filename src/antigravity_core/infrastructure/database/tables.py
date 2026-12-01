@@ -54,6 +54,24 @@ class GoogleAccountRow(Base):
     )
 
 
+class SshIdentityRow(Base):
+    __tablename__ = "ssh_identities"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(128), nullable=False)
+    private_key_path: Mapped[str] = mapped_column(Text, nullable=False)
+    default_sudo_password_enc: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
 class RemoteHostRow(Base):
     __tablename__ = "remote_hosts"
 
@@ -67,6 +85,20 @@ class RemoteHostRow(Base):
     rule_file_path: Mapped[str] = mapped_column(Text, nullable=False)
     auto_mount_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     jump_host: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    identity_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("ssh_identities.id", ondelete="RESTRICT"), nullable=True
+    )
+    sudo_password_override_enc: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
+    )
+    sudo_auto_approve: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    privilege_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    arch: Mapped[str] = mapped_column(String(32), nullable=False)
+    rtk_policy: Mapped[str] = mapped_column(String(32), nullable=False)
+    rtk_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rtk_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class SshCredentialRow(Base):

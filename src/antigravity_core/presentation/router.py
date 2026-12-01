@@ -40,6 +40,10 @@ _INSTANT_ACK_CP_PREFIXES: Final[tuple[str, ...]] = (
     "cp:hosts_page:",
     "cp:edit_set:",
     "cp:def_mgrp:",
+    "cp:host_view:",
+    "cp:host_tools:",
+    "cp:host_sudo_toggle:",
+    "cp:host_rtk_toggle:",
 )
 _INSTANT_ACK_WS_ACTIONS: Final[frozenset[str]] = frozenset(
     {

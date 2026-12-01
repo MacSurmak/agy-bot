@@ -340,3 +340,17 @@ class UiLexicon:
     trace_final_footer: str
     dashboard_stats_table_header: str
     dashboard_stats_table_row: str
+
+    # Host v2 Instant Card & Batch RTK Management
+    cp_host_card_body: str
+    cp_host_rtk_installed: str
+    cp_host_rtk_disabled: str
+    cp_host_rtk_missing: str
+    cp_host_sudo_auto_badge: str
+    cp_host_sudo_prompt_badge: str
+    btn_cp_host_probe_rtk: str
+    btn_cp_host_sudo_toggle: str
+    btn_cp_host_rtk_toggle: str
+    btn_cp_hosts_update_rtk_all: str
+    cp_toast_rtk_batch_started: str
+    cp_rtk_batch_summary: str

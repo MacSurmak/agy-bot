@@ -436,4 +436,21 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     trace_final_footer="⏱ {duration_sec:.1f}с | ⚙ шагов: {steps_count} | {static_footer}",
     dashboard_stats_table_header="| Воркеры | Серверы | Задачи | Сенсоры |",
     dashboard_stats_table_row="| `{warm_count}` RAM · `{running_count}` раб. | 🟢 `{online_hosts}/{total_hosts}` | `{tasks_count}` | `{sensors_count}` |",
+    cp_host_card_body=(
+        "- **Адрес:** `{target}`\n"
+        "- **Права:** `{privilege_mode}` | **Sudo:** {sudo_badge}\n"
+        "- **Архитектура:** `{arch}` | **RTK ({rtk_policy}):** {rtk_badge}"
+        "{status_line}"
+    ),
+    cp_host_rtk_installed="✅ v{version}",
+    cp_host_rtk_disabled="⏸ отключён",
+    cp_host_rtk_missing="❌ не установлен",
+    cp_host_sudo_auto_badge="✅ авто",
+    cp_host_sudo_prompt_badge="🛡 по кнопке",
+    btn_cp_host_probe_rtk="🔄 Проверить и обновить RTK",
+    btn_cp_host_sudo_toggle="🛡 Sudo: {sudo_badge}",
+    btn_cp_host_rtk_toggle="📦 RTK: {rtk_policy}",
+    btn_cp_hosts_update_rtk_all="🔄 Обновить RTK на всех хостах",
+    cp_toast_rtk_batch_started="⏳ Проверяю и обновляю RTK на всех хостах...",
+    cp_rtk_batch_summary="✅ **Пакетное обновление RTK завершено:** проверено `{checked}`, обновлено `{updated}`.",
 )

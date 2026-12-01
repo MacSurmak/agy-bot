@@ -70,3 +70,21 @@ class SensorWakeMode(StrEnum):
     ALWAYS = "ALWAYS"
     ON_ACTION_FAILURE = "ON_ACTION_FAILURE"
     NEVER = "NEVER"
+
+
+class HostPrivilegeMode(StrEnum):
+    ROOT_DIRECT = "root_direct"
+    SUDO_NOPASSWD = "sudo_nopasswd"
+    SUDO_PASSWORD = "sudo_password"
+    UNPRIVILEGED_ONLY = "unprivileged_only"
+
+
+class HostArch(StrEnum):
+    X86_64 = "x86_64"
+    AARCH64 = "aarch64"
+    UNSUPPORTED = "unsupported"
+
+
+class RtkPolicy(StrEnum):
+    MANAGED = "managed"
+    DISABLED = "disabled"

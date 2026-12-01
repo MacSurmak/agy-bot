@@ -429,4 +429,21 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     trace_final_footer="⏱ {duration_sec:.1f}s | ⚙ steps: {steps_count} | {static_footer}",
     dashboard_stats_table_header="| Workers | Servers | Tasks | Sensors |",
     dashboard_stats_table_row="| `{warm_count}` RAM · `{running_count}` busy | 🟢 `{online_hosts}/{total_hosts}` | `{tasks_count}` | `{sensors_count}` |",
+    cp_host_card_body=(
+        "- **Target:** `{target}`\n"
+        "- **Privileges:** `{privilege_mode}` | **Sudo:** {sudo_badge}\n"
+        "- **Arch:** `{arch}` | **RTK ({rtk_policy}):** {rtk_badge}"
+        "{status_line}"
+    ),
+    cp_host_rtk_installed="✅ v{version}",
+    cp_host_rtk_disabled="⏸ disabled",
+    cp_host_rtk_missing="❌ not installed",
+    cp_host_sudo_auto_badge="✅ auto",
+    cp_host_sudo_prompt_badge="🛡 prompt",
+    btn_cp_host_probe_rtk="🔄 Probe & Update RTK",
+    btn_cp_host_sudo_toggle="🛡 Sudo: {sudo_badge}",
+    btn_cp_host_rtk_toggle="📦 RTK: {rtk_policy}",
+    btn_cp_hosts_update_rtk_all="🔄 Update RTK on All Hosts",
+    cp_toast_rtk_batch_started="⏳ Checking and updating RTK across all hosts...",
+    cp_rtk_batch_summary="✅ **Batch RTK update complete:** checked `{checked}`, updated `{updated}`.",
 )

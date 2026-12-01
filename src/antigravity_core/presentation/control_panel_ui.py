@@ -18,7 +18,14 @@ from antigravity_core.application.scheduler_service import TemporalSchedulerServ
 from antigravity_core.application.sensor_service import EventSensorService
 from antigravity_core.application.topic_lifecycle import TopicLifecycleService
 from antigravity_core.config.static_config import StaticConfig
-from antigravity_core.domain.enums import ExecutionMode, TopicKind, UserRole
+from antigravity_core.domain.enums import (
+    ExecutionMode,
+    HostArch,
+    HostPrivilegeMode,
+    RtkPolicy,
+    TopicKind,
+    UserRole,
+)
 from antigravity_core.domain.models import GoogleAccount, RemoteHost
 from antigravity_core.infrastructure.agy_runtime.cli_inspector import AgyCliInspector
 from antigravity_core.infrastructure.agy_runtime.environment_bootstrap import (
@@ -32,13 +39,16 @@ from antigravity_core.infrastructure.database.repositories import (
     RemoteHostRepository,
     SettingsRepository,
     SshCredentialRepository,
+    SshIdentityRepository,
 )
 from antigravity_core.infrastructure.keyring.dbus_profile_mgr import (
     KeyringProfileManager,
     PendingOAuthSession,
 )
+from antigravity_core.infrastructure.remotes.rtk_manager import RtkManager
 from antigravity_core.infrastructure.remotes.sshfs_mount_mgr import RemoteMountManager
 from antigravity_core.lexicon import SUPPORTED_LANGUAGES, UiLexicon, get_lexicon
+from antigravity_core.presentation.hosts_panel_ui import HostsPanelUI
 from antigravity_core.presentation.formatters import (
     RICH_SPACER_MENU,
     format_wide_header_block,
@@ -96,8 +106,10 @@ class ControlPanelUI:
         settings_repo: SettingsRepository,
         account_repo: AccountRepository,
         host_repo: RemoteHostRepository,
+        identity_repo: SshIdentityRepository,
         cred_repo: SshCredentialRepository,
         access_repo: AccessControlRepository,
+        rtk_manager: RtkManager,
     ) -> None:
         self._client = client
         self._cfg = static_config
@@ -114,12 +126,29 @@ class ControlPanelUI:
         self._settings_repo = settings_repo
         self._account_repo = account_repo
         self._host_repo = host_repo
+        self._identity_repo = identity_repo
         self._cred_repo = cred_repo
         self._access_repo = access_repo
+        self._rtk_manager = rtk_manager
+        self._hosts_ui = HostsPanelUI(
+            host_repo=host_repo,
+            identity_repo=identity_repo,
+            cred_repo=cred_repo,
+            mount_mgr=mount_mgr,
+            rtk_manager=rtk_manager,
+            safe_edit_cb=self._safe_edit_event,
+        )
         self._state: _ControlPanelInteractiveState | None = None
         self._last_cp_msg_id: int = 0
         self._pending_host_onboarding: dict[str, asyncio.Future[None]] = {}
         self._bg_tasks: set[asyncio.Task[None]] = set()
+
+    def _on_bg_task_done(self, task: asyncio.Task[None]) -> None:
+        self._bg_tasks.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).error("ControlPanelUI background task failed")
 
     def _spawn_bg_task(self, coro: Awaitable[None]) -> None:
         async def _runner() -> None:
@@ -127,7 +156,7 @@ class ControlPanelUI:
 
         task = asyncio.create_task(_runner())
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        task.add_done_callback(self._on_bg_task_done)
 
     async def _load_lexicon(self) -> UiLexicon:
         settings = await self._settings_repo.load_settings()
@@ -242,6 +271,18 @@ class ControlPanelUI:
                         rule_file_path="",
                         auto_mount_enabled=False,
                         jump_host=None,
+                        identity_id=None,
+                        sudo_password_override_enc=None,
+                        sudo_auto_approve=False,
+                        privilege_mode=(
+                            HostPrivilegeMode.ROOT_DIRECT
+                            if c.is_root
+                            else HostPrivilegeMode.SUDO_PASSWORD
+                        ),
+                        arch=HostArch.X86_64,
+                        rtk_policy=RtkPolicy.MANAGED,
+                        rtk_version=None,
+                        rtk_checked_at=None,
                     )
                 )
                 mount_statuses[c.credential_key] = c.key_provisioned
@@ -439,8 +480,10 @@ class ControlPanelUI:
             await self._render_hosts_and_credentials_menu(event, lex, page)
             return
 
-        if data_str.startswith("cp:host_"):
-            await self._handle_host_tools_callback(event, lex, data_str)
+        if data_str.startswith("cp:host_") or data_str == "cp:hosts_rtk_update_all":
+            await self._hosts_ui.handle_callback(
+                event, lex, data_str, self._pending_host_onboarding
+            )
             return
 
         if data_str.startswith("cp:del_cred:"):
@@ -905,113 +948,23 @@ class ControlPanelUI:
             )
             + "*"
         )
+        if hosts:
+            rows.append(
+                [
+                    Button.inline(
+                        lex.btn_cp_hosts_update_rtk_all, b"cp:hosts_rtk_update_all"
+                    )
+                ]
+            )
         rows.append([Button.inline(lex.btn_cp_back_to_dashboard, b"cp:refresh")])
         await self._safe_edit_event(event, "\n".join(lines), rows)
-
-    def _build_host_tools_panel(
-        self,
-        lex: UiLexicon,
-        host: RemoteHost,
-        status: dict[str, bool],
-        status_line: str,
-        onboarding_req_id: str | None,
-        cred_key_to_reset: str | None,
-    ) -> tuple[str, list[list[Button]]]:
-        mark = lambda ok: "✅" if ok else "❌"
-        route_note = f" via {host.jump_host}" if host.jump_host else ""
-        body = lex.cp_host_tools_body.format(
-            target=f"{host.ssh_user}@{host.hostname_or_ip}:{host.ssh_port}{route_note}",
-            rtk=mark(status["rtk"]),
-            rg=mark(status["rg"]),
-            fd=mark(status["fd"]),
-            tree=mark(status["tree"]),
-            crg=mark(status["code-review-graph"]),
-            status_line=status_line,
-        )
-        text = (
-            format_wide_header_block(lex.cp_host_tools_title.format(alias=host.alias))
-            + "\n\n"
-            + body
-            + f"\n{RICH_SPACER_MENU}\n\n---\n*📄 hosts/infra-{host.alias}.md*"
-        )
-        prefix = (
-            f"cp:host_inst_ob:{onboarding_req_id}:{host.alias}"
-            if onboarding_req_id is not None
-            else f"cp:host_inst:{host.alias}"
-        )
-        rows: list[list[Button]] = [
-            [Button.inline(lex.btn_cp_host_inst_all, f"{prefix}:all".encode("utf-8"))],
-            [
-                Button.inline(
-                    lex.btn_cp_host_inst_rtk, f"{prefix}:rtk".encode("utf-8")
-                ),
-                Button.inline(
-                    lex.btn_cp_host_inst_crg, f"{prefix}:crg".encode("utf-8")
-                ),
-            ],
-            [
-                Button.inline(
-                    lex.btn_cp_host_inst_nav, f"{prefix}:cli_nav".encode("utf-8")
-                )
-            ],
-        ]
-        if onboarding_req_id is not None:
-            rows.append(
-                [
-                    Button.inline(
-                        lex.btn_cp_host_done_onboarding,
-                        f"cp:host_done:{onboarding_req_id}:{host.alias}".encode("utf-8"),
-                    )
-                ]
-            )
-        else:
-            mgmt_row: list[Button] = [
-                Button.inline(
-                    lex.btn_cp_host_sync_passport,
-                    f"cp:host_sync:{host.alias}".encode("utf-8"),
-                )
-            ]
-            if cred_key_to_reset is not None:
-                mgmt_row.append(
-                    Button.inline(
-                        lex.btn_cp_reset_host_pass.format(label=host.alias),
-                        f"cp:del_cred:{cred_key_to_reset}".encode("utf-8"),
-                    )
-                )
-            rows.append(mgmt_row)
-            rows.append(
-                [
-                    Button.inline(
-                        lex.btn_cp_delete_host.format(alias=host.alias),
-                        f"cp:del_host:{host.alias}".encode("utf-8"),
-                    ),
-                    Button.inline(lex.btn_cp_host_back_hosts, b"cp:remount_hosts"),
-                ]
-            )
-        return text, rows
-
-    async def _find_host_cred_key(self, host: RemoteHost) -> str | None:
-        key_alias = f"{host.ssh_user}@{host.alias}:{host.ssh_port}"
-        if await self._cred_repo.get_credential(key_alias) is not None:
-            return key_alias
-        key_ip = f"{host.ssh_user}@{host.hostname_or_ip}:{host.ssh_port}"
-        if await self._cred_repo.get_credential(key_ip) is not None:
-            return key_ip
-        return None
 
     async def run_host_tools_onboarding_prompt(
         self, topic_id: int, host: RemoteHost
     ) -> None:
-        """Displays the interactive host software installer panel during register_remote_host onboarding."""
+        """Displays the streamlined v2 host card during register_remote_host onboarding."""
         lex = await self._load_lexicon()
-        status = await self._mount_mgr.probe_remote_tools(host)
-        req_id = secrets.token_hex(6)
-        text, buttons = self._build_host_tools_panel(
-            lex, host, status, "", req_id, None
-        )
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[None] = loop.create_future()
-        self._pending_host_onboarding[req_id] = fut
+        text, buttons = self._hosts_ui.build_host_card(lex, host, "", None)
         await send_rich_or_standard_message(
             client=self._client,
             chat_id=self._cfg.telegram.forum_chat_id,
@@ -1023,104 +976,6 @@ class ControlPanelUI:
             silent=False,
             buttons=buttons,
         )
-        try:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    fut,
-                    timeout=self._cfg.remotes.interactive_approval_timeout_sec,
-                )
-        finally:
-            self._pending_host_onboarding.pop(req_id, None)
-
-    async def _handle_host_tools_callback(
-        self,
-        event: events.CallbackQuery.Event,
-        lex: UiLexicon,
-        data_str: str,
-    ) -> None:
-        if data_str.startswith("cp:host_done:"):
-            _, _, req_id, alias = data_str.split(":", 3)
-            fut = self._pending_host_onboarding.pop(req_id, None)
-            if fut is not None and not fut.done():
-                fut.set_result(None)
-            await self._safe_edit_event(
-                event,
-                lex.cp_host_tools_onboarding_done.format(alias=alias),
-                None,
-            )
-            return
-
-        if data_str.startswith(("cp:host_view:", "cp:host_tools:")):
-            alias = data_str.split(":", 2)[2]
-            host = await self._host_repo.get_by_alias(alias)
-            if host is None:
-                await event.answer()
-                return
-            await event.answer(lex.cp_toast_host_probing)
-            status = await self._mount_mgr.probe_remote_tools(host)
-            cred_key = await self._find_host_cred_key(host)
-            text, buttons = self._build_host_tools_panel(
-                lex, host, status, "", None, cred_key
-            )
-            await self._safe_edit_event(event, text, buttons)
-            return
-
-        if data_str.startswith("cp:host_sync:"):
-            alias = data_str.split(":", 2)[2]
-            host = await self._host_repo.get_by_alias(alias)
-            if host is None:
-                await event.answer()
-                return
-            await event.answer(lex.cp_toast_host_probing)
-            await self._mount_mgr.sync_host_telemetry_and_rules(host)
-            status = await self._mount_mgr.probe_remote_tools(host)
-            cred_key = await self._find_host_cred_key(host)
-            banner = lex.cp_host_tools_install_ok.format(
-                detail=lex.cp_toast_host_sync_done
-            )
-            text, buttons = self._build_host_tools_panel(
-                lex, host, status, banner, None, cred_key
-            )
-            await self._safe_edit_event(event, text, buttons)
-            return
-
-        if data_str.startswith("cp:host_inst_ob:"):
-            _, _, req_id, alias, tool_key = data_str.split(":", 4)
-            await self._execute_host_tool_install(event, lex, alias, tool_key, req_id)
-            return
-
-        if data_str.startswith("cp:host_inst:"):
-            _, _, alias, tool_key = data_str.split(":", 3)
-            await self._execute_host_tool_install(event, lex, alias, tool_key, None)
-            return
-
-    async def _execute_host_tool_install(
-        self,
-        event: events.CallbackQuery.Event,
-        lex: UiLexicon,
-        alias: str,
-        tool_key: str,
-        onboarding_req_id: str | None,
-    ) -> None:
-        host = await self._host_repo.get_by_alias(alias)
-        if host is None:
-            await event.answer()
-            return
-        await event.answer(lex.cp_toast_host_installing)
-        ok, detail = await self._mount_mgr.install_remote_tool(host, tool_key)
-        status = await self._mount_mgr.probe_remote_tools(host)
-        banner = (
-            lex.cp_host_tools_install_ok.format(detail=detail)
-            if ok
-            else lex.cp_host_tools_install_fail.format(detail=detail)
-        )
-        cred_key = (
-            await self._find_host_cred_key(host) if onboarding_req_id is None else None
-        )
-        text, buttons = self._build_host_tools_panel(
-            lex, host, status, banner, onboarding_req_id, cred_key
-        )
-        await self._safe_edit_event(event, text, buttons)
 
     async def _render_settings_menu(
         self, event: events.CallbackQuery.Event, lex: UiLexicon
@@ -1220,9 +1075,7 @@ class ControlPanelUI:
         settings = await self._settings_repo.load_settings()
         default_acc = await self._account_repo.get_default_account()
         models = await self._inspector.list_available_models(default_acc)
-        groups = group_models_by_family(
-            models[: self._cfg.limits.models_menu_display_limit]
-        )
+        groups = group_models_by_family(models)
         if 0 <= grp_idx < len(groups):
             family_label, variants = groups[grp_idx]
             await self._safe_edit_event(

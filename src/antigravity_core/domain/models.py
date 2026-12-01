@@ -5,7 +5,10 @@ from uuid import UUID
 
 from antigravity_core.domain.enums import (
     ExecutionMode,
+    HostArch,
+    HostPrivilegeMode,
     NotifyPolicy,
+    RtkPolicy,
     ScheduleKind,
     SensorKind,
     SensorTriggerCondition,
@@ -43,6 +46,17 @@ class GoogleAccount:
 
 
 @dataclass(frozen=True, slots=True)
+class SshIdentity:
+    id: int
+    slug: str
+    username: str
+    private_key_path: str
+    default_sudo_password_enc: bytes | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class RemoteHost:
     id: int
     alias: str
@@ -53,7 +67,15 @@ class RemoteHost:
     local_mount_path: str
     rule_file_path: str
     auto_mount_enabled: bool
-    jump_host: str | None = None
+    jump_host: str | None
+    identity_id: int | None
+    sudo_password_override_enc: bytes | None
+    sudo_auto_approve: bool
+    privilege_mode: HostPrivilegeMode
+    arch: HostArch
+    rtk_policy: RtkPolicy
+    rtk_version: str | None
+    rtk_checked_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
