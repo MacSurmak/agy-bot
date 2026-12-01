@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0007_ssh_identities_and_host_capabilities"
+revision: str = "0007_ssh_identities_hosts"
 down_revision: str | None = "0006_dbus_socket_in_profile_run"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
