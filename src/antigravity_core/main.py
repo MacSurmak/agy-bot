@@ -272,10 +272,6 @@ async def run_service(static_config: StaticConfig) -> None:
         access_repo=access_repo,
         rtk_manager=rtk_manager,
     )
-    ipc_server.set_host_tools_onboarding_callback(
-        control_panel_ui.run_host_tools_onboarding_prompt
-    )
-
     batcher = MessageBatcher(
         paths=static_config.paths,
         settings_repo=settings_repo,

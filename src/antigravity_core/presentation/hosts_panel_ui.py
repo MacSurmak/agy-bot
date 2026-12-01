@@ -10,7 +10,7 @@ from telethon import events
 from telethon.tl.custom import Button
 
 from antigravity_core.config.static_config import StaticConfig
-from antigravity_core.domain.enums import HostArch, RtkPolicy
+from antigravity_core.domain.enums import HostArch, HostPrivilegeMode, RtkPolicy
 from antigravity_core.domain.models import RemoteHost
 from antigravity_core.infrastructure.agy_runtime.environment_bootstrap import (
     AgyEnvironmentBootstrapper,
@@ -125,24 +125,36 @@ class HostsPanelUI:
             + body
             + f"\n{RICH_SPACER_MENU}\n\n---\n*📄 hosts/infra-{host.alias}.md*"
         )
-        rows: list[list[Button]] = [
-            [
-                Button.inline(
-                    lex.btn_cp_host_probe_rtk,
-                    f"cp:host_inst:{host.alias}:rtk".encode("utf-8"),
-                )
-            ],
-            [
+        rows: list[list[Button]] = []
+        if host.arch != HostArch.UNSUPPORTED:
+            rows.append(
+                [
+                    Button.inline(
+                        lex.btn_cp_host_probe_rtk,
+                        f"cp:host_inst:{host.alias}:rtk".encode("utf-8"),
+                    )
+                ]
+            )
+        policy_row: list[Button] = []
+        if host.privilege_mode not in (
+            HostPrivilegeMode.ROOT_DIRECT,
+            HostPrivilegeMode.UNPRIVILEGED_ONLY,
+        ):
+            policy_row.append(
                 Button.inline(
                     lex.btn_cp_host_sudo_toggle.format(sudo_badge=sudo_badge),
                     f"cp:host_sudo_toggle:{host.alias}".encode("utf-8"),
-                ),
+                )
+            )
+        if host.arch != HostArch.UNSUPPORTED:
+            policy_row.append(
                 Button.inline(
                     lex.btn_cp_host_rtk_toggle.format(rtk_policy=host.rtk_policy.value),
                     f"cp:host_rtk_toggle:{host.alias}".encode("utf-8"),
-                ),
-            ],
-        ]
+                )
+            )
+        if policy_row:
+            rows.append(policy_row)
         mgmt_row: list[Button] = [
             Button.inline(
                 lex.btn_cp_host_sync_passport,

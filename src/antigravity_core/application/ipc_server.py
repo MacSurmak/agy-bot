@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 import json
-from collections.abc import Awaitable, Callable
 import os
 from pathlib import Path
 from typing import Any
@@ -15,14 +15,15 @@ from antigravity_core.application.topic_lifecycle import TopicLifecycleService
 from antigravity_core.config.static_config import StaticConfig
 from antigravity_core.domain.enums import (
     ExecutionMode,
+    HostArch,
     NotifyPolicy,
+    RtkPolicy,
     ScheduleKind,
     SensorKind,
     SensorTriggerCondition,
     SensorWakeMode,
     TopicKind,
 )
-from antigravity_core.domain.models import RemoteHost
 from antigravity_core.infrastructure.agy_runtime.environment_bootstrap import (
     AgyEnvironmentBootstrapper,
 )
@@ -34,6 +35,10 @@ from antigravity_core.infrastructure.media.mtproto_media import MediaService
 from antigravity_core.infrastructure.process_ownership import (
     as_agent_identity,
     chown_path,
+)
+from antigravity_core.infrastructure.remotes.ssh_probe import (
+    SshProbeTarget,
+    probe_single_host,
 )
 from antigravity_core.infrastructure.remotes.sshfs_mount_mgr import RemoteMountManager
 
@@ -64,14 +69,97 @@ class CoreIpcServer:
         self._mount_mgr = mount_mgr
         self._server: asyncio.AbstractServer | None = None
         self._active_user_msg_id_by_topic: dict[int, int] = {}
-        self._on_host_tools_onboarding: (
-            Callable[[int, RemoteHost], Awaitable[None]] | None
-        ) = None
 
-    def set_host_tools_onboarding_callback(
-        self, callback: Callable[[int, RemoteHost], Awaitable[None]]
-    ) -> None:
-        self._on_host_tools_onboarding = callback
+    async def _handle_register_remote_host(
+        self, topic_id: int, params: dict[str, str | int | bool]
+    ) -> dict[str, str | int | bool | list[dict[str, str | int | bool | None]]]:
+        alias = str(params["alias"]).strip()
+        hostname_or_ip = str(params["hostname_or_ip"]).strip()
+        ssh_user = str(params["ssh_user"]).strip()
+        ssh_port = int(params["ssh_port"]) if "ssh_port" in params else 22
+        remote_root_raw = (
+            str(params["remote_root_path"]).strip()
+            if "remote_root_path" in params
+            else "/"
+        )
+        remote_root_path = remote_root_raw if remote_root_raw else "/"
+        jump_host_raw = (
+            str(params["jump_host"]).strip() if "jump_host" in params else ""
+        )
+        jump_host = jump_host_raw if jump_host_raw else None
+
+        local_mount = f"{ssh_user}@{alias}:{remote_root_path}"
+        rule_file = str(
+            (self._cfg.paths.hosts_passports_dir / f"infra-{alias}.md").resolve()
+        )
+        host = await self._host_repo.upsert_host(
+            alias=alias,
+            hostname_or_ip=hostname_or_ip,
+            ssh_port=ssh_port,
+            ssh_user=ssh_user,
+            remote_root_path=remote_root_path,
+            local_mount_path=local_mount,
+            rule_file_path=rule_file,
+            auto_mount_enabled=False,
+            jump_host=jump_host,
+        )
+        self._mount_mgr.write_ssh_config_entry(host)
+        await self._mount_mgr.ensure_target_access_with_jump(
+            topic_id=topic_id,
+            raw_target=f"{ssh_user}@{alias}",
+            explicit_port=ssh_port,
+            jump_host=jump_host if jump_host is not None else "",
+        )
+        default_key_path = str(
+            (self._cfg.paths.agy_home_dir / ".ssh" / "id_ed25519").resolve()
+        )
+        probe_res = await probe_single_host(
+            target=SshProbeTarget(
+                alias=host.alias,
+                hostname_or_ip=host.hostname_or_ip,
+                ssh_port=host.ssh_port,
+                ssh_user=host.ssh_user,
+                private_key_path=default_key_path,
+                jump_host=host.jump_host,
+            ),
+            env=dict(os.environ),
+        )
+        if probe_res.auth_ok:
+            host = await self._host_repo.update_host_capabilities(
+                alias=host.alias,
+                privilege_mode=probe_res.privilege_mode,
+                arch=probe_res.arch,
+                rtk_version=probe_res.rtk_version,
+                rtk_checked_at=datetime.now(tz=UTC),
+            )
+            if probe_res.arch == HostArch.UNSUPPORTED:
+                host = await self._host_repo.set_rtk_policy(
+                    host.alias, RtkPolicy.DISABLED
+                )
+
+        await self._mount_mgr.sync_host_telemetry_and_rules(host)
+        all_hosts = await self._host_repo.list_hosts()
+        self._bootstrapper.sync_global_agents_md_host_map(all_hosts)
+        return {
+            "alias": host.alias,
+            "remote_prefix": local_mount,
+            "rule_file_path": host.rule_file_path,
+            "privilege_mode": host.privilege_mode.value,
+            "arch": host.arch.value,
+            "rtk_policy": host.rtk_policy.value,
+            "rtk_version": host.rtk_version if host.rtk_version is not None else "none",
+            "status": "onboarded_and_indexed",
+        }
+
+    async def _handle_delete_remote_host(
+        self, params: dict[str, str | int | bool]
+    ) -> dict[str, str | int | bool | list[dict[str, str | int | bool | None]]]:
+        alias = str(params["alias"]).strip()
+        await self._host_repo.delete_host(alias)
+        self._mount_mgr.remove_host_config(alias)
+        all_hosts = await self._host_repo.list_hosts()
+        self._bootstrapper.sync_global_agents_md_host_map(all_hosts)
+        return {"alias": alias, "status": "deleted"}
 
     def set_active_user_message_id(
         self, topic_id: int, message_id: int | None
@@ -431,56 +519,10 @@ class CoreIpcServer:
             }
 
         if method == "register_remote_host":
-            alias = str(params["alias"]).strip()
-            hostname_or_ip = str(params["hostname_or_ip"]).strip()
-            ssh_user = str(params["ssh_user"]).strip()
-            ssh_port = int(params["ssh_port"]) if "ssh_port" in params else 22
-            remote_root_raw = (
-                str(params["remote_root_path"]).strip()
-                if "remote_root_path" in params
-                else "/"
-            )
-            remote_root_path = remote_root_raw if remote_root_raw else "/"
-            jump_host_raw = (
-                str(params["jump_host"]).strip() if "jump_host" in params else ""
-            )
-            jump_host = jump_host_raw if jump_host_raw else None
+            return await self._handle_register_remote_host(topic_id, params)
 
-            local_mount = f"{ssh_user}@{alias}:{remote_root_path}"
-            rule_file = str(
-                (
-                    self._cfg.paths.hosts_passports_dir / f"infra-{alias}.md"
-                ).resolve()
-            )
-            host = await self._host_repo.upsert_host(
-                alias=alias,
-                hostname_or_ip=hostname_or_ip,
-                ssh_port=ssh_port,
-                ssh_user=ssh_user,
-                remote_root_path=remote_root_path,
-                local_mount_path=local_mount,
-                rule_file_path=rule_file,
-                auto_mount_enabled=False,
-                jump_host=jump_host,
-            )
-            self._mount_mgr.write_ssh_config_entry(host)
-            await self._mount_mgr.ensure_target_access_with_jump(
-                topic_id=topic_id,
-                raw_target=f"{ssh_user}@{alias}",
-                explicit_port=ssh_port,
-                jump_host=jump_host if jump_host is not None else "",
-            )
-            if self._on_host_tools_onboarding is not None:
-                await self._on_host_tools_onboarding(topic_id, host)
-            await self._mount_mgr.sync_host_telemetry_and_rules(host)
-            all_hosts = await self._host_repo.list_hosts()
-            self._bootstrapper.sync_global_agents_md_host_map(all_hosts)
-            return {
-                "alias": host.alias,
-                "remote_prefix": local_mount,
-                "rule_file_path": host.rule_file_path,
-                "status": "onboarded_and_indexed",
-            }
+        if method == "delete_remote_host":
+            return await self._handle_delete_remote_host(params)
 
         if method == "create_workspace_topic":
             title = str(params["title"]).strip()

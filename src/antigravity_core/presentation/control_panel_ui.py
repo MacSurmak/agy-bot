@@ -1012,24 +1012,6 @@ class ControlPanelUI:
         rows.append([Button.inline(lex.btn_cp_back_to_dashboard, b"cp:refresh")])
         await self._safe_edit_event(event, "\n".join(lines), rows)
 
-    async def run_host_tools_onboarding_prompt(
-        self, topic_id: int, host: RemoteHost
-    ) -> None:
-        """Displays the streamlined v2 host card during register_remote_host onboarding."""
-        lex = await self._load_lexicon()
-        text, buttons = self._hosts_ui.build_host_card(lex, host, "", None)
-        await send_rich_or_standard_message(
-            client=self._client,
-            chat_id=self._cfg.telegram.forum_chat_id,
-            markdown_text=text,
-            fallback_text=text,
-            fallback_entities=None,
-            reply_to=topic_id,
-            top_msg_id=topic_id,
-            silent=False,
-            buttons=buttons,
-        )
-
     async def _render_settings_menu(
         self, event: events.CallbackQuery.Event, lex: UiLexicon
     ) -> None:

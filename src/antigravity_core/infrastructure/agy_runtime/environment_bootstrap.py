@@ -135,7 +135,7 @@ class AgyEnvironmentBootstrapper:
             "6. **Isolation boundary:** Operate strictly within your current topic workspace, local projects, and registered remote hosts; never access other topics' directories.\n\n"
             "## 3. Native Eager MCP Tools (`telegram-core`)\n\n"
             "Call `mcp_telegram-core_<tool>` directly without reading schema files:\n"
-            "- `register_remote_host`, `update_host_knowledge`, `get_bot_ssh_public_key`\n"
+            "- `register_remote_host`, `delete_remote_host`, `update_host_knowledge`, `get_bot_ssh_public_key`\n"
             "- `send_file_to_telegram`\n"
             "- `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task`\n"
             "- `create_sensor`, `list_sensors`, `cancel_sensor`\n"
@@ -250,6 +250,7 @@ class AgyEnvironmentBootstrapper:
             name: {"eager": True}
             for name in (
                 "register_remote_host",
+                "delete_remote_host",
                 "update_host_knowledge",
                 "send_file_to_telegram",
                 "schedule_task",

@@ -696,56 +696,11 @@ class RemoteMountManager:
                     f"hostname_or_ip='<ip>', ssh_user='{ssh_user}', jump_host='user@<gateway>') first!"
                 )
 
-            if cred is not None and self._vault is not None:
-                saved_pass = self._vault.decrypt_text(cred.encrypted_password)
-                if await self._provision_key_with_password(
-                    resolved_target, port, saved_pass, clean_jump
-                ):
-                    if self._cred_repo is not None:
-                        cred = await self._cred_repo.mark_key_provisioned(
-                            cred_key, True
-                        )
-                    return resolved_target, cred
-                if self._cred_repo is not None:
-                    await self._cred_repo.delete_credential(cred_key)
-                cred = None
-
-            entered_pass = await self._request_password_from_owner(
-                topic_id, resolved_target
+            raise RemoteMountError(
+                f"SSH public-key auth failed for '{resolved_target}:{port}' ({ssh_err}). "
+                f"Interactive password SSH onboarding is disabled. Authorize the bot public key first: "
+                f"ssh-copy-id -i ~/.ssh/id_ed25519.pub -p {port} {resolved_target}"
             )
-            if entered_pass == KEY_ONLY_SENTINEL:
-                retry_ok, retry_err = await self._test_batch_key_auth(
-                    resolved_target, port, clean_jump
-                )
-                if not retry_ok:
-                    raise RemoteMountError(
-                        f"Key-only SSH verification failed for '{resolved_target}': {retry_err}"
-                    )
-                return resolved_target, cred
-
-            if self._vault is not None and self._cred_repo is not None:
-                enc = self._vault.encrypt_text(entered_pass)
-                cred = await self._cred_repo.upsert_credential(
-                    credential_key=cred_key,
-                    ssh_user=ssh_user,
-                    host_target=host_part,
-                    ssh_port=port,
-                    encrypted_password=enc,
-                    key_provisioned=False,
-                )
-
-            if not await self._provision_key_with_password(
-                resolved_target, port, entered_pass, clean_jump
-            ):
-                if self._cred_repo is not None:
-                    await self._cred_repo.delete_credential(cred_key)
-                raise RemoteMountError(
-                    f"Failed to authenticate and install SSH key on '{resolved_target}' with the provided password."
-                )
-
-            if self._cred_repo is not None:
-                cred = await self._cred_repo.mark_key_provisioned(cred_key, True)
-            return resolved_target, cred
 
     async def _find_registered_host(
         self, host_part: str, candidate_targets: tuple[str, ...]

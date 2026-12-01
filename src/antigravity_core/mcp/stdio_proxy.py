@@ -384,6 +384,17 @@ async def register_remote_host(
 
 
 @mcp.tool()
+async def delete_remote_host(
+    alias: Annotated[
+        str,
+        Field(description="Registered SSH host alias to remove from PostgreSQL and AGENTS.md."),
+    ],
+) -> IpcPayload:
+    """Remove a remote host from PostgreSQL registry, delete its ~/.ssh/config.d entry, and rebuild AGENTS.md."""
+    return await _call_bot_ipc("delete_remote_host", {"alias": alias})
+
+
+@mcp.tool()
 async def create_workspace_topic(
     title: Annotated[str, Field(description="Title for the new Telegram Forum Topic.")],
     execution_mode: Annotated[
