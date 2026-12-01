@@ -34,7 +34,7 @@ _COLUMN_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\t+|\s{2,}")
 _VALID_MODEL_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:[A-Za-z0-9]+(?:-[A-Za-z0-9.]+)+|Orchestrator\s*\([A-Za-z0-9_.-]+\))$"
 )
-_MODELS_CACHE_TTL_SEC: Final[float] = 300.0
+_MODELS_CACHE_TTL_SEC: Final[float] = 3600.0
 _IGNORED_HEADER_WORDS: Final[frozenset[str]] = frozenset(
     {
         "model",
@@ -67,15 +67,37 @@ class AgyCliInspector:
         self._cfg = static_config
         self._keyring_mgr = keyring_mgr
         self._models_cache: dict[int, tuple[float, list[str]]] = {}
+        self._inflight_refresh: dict[int, asyncio.Task[list[str]]] = {}
+
+    def start_background_prewarm(self, accounts: list[GoogleAccount]) -> None:
+        """Pre-populates available models cache in background so UI pickers open instantly."""
+        for account in accounts:
+            if account.id not in self._inflight_refresh:
+                task = asyncio.create_task(self._fetch_and_cache_models(account))
+                self._inflight_refresh[account.id] = task
+                task.add_done_callback(
+                    lambda _t, acc_id=account.id: self._inflight_refresh.pop(
+                        acc_id, None
+                    )
+                )
 
     async def list_available_models(
         self, account: GoogleAccount
     ) -> list[str]:
         if account.id in self._models_cache:
             cached_ts, cached_models = self._models_cache[account.id]
-            if (time.monotonic() - cached_ts) < _MODELS_CACHE_TTL_SEC:
-                return list(cached_models)
+            if (time.monotonic() - cached_ts) >= _MODELS_CACHE_TTL_SEC:
+                self.start_background_prewarm([account])
+            return list(cached_models)
 
+        if account.id in self._inflight_refresh:
+            return list(await self._inflight_refresh[account.id])
+
+        return await self._fetch_and_cache_models(account)
+
+    async def _fetch_and_cache_models(
+        self, account: GoogleAccount
+    ) -> list[str]:
         env = await self._keyring_mgr.ensure_account_bus(account)
         workspace_cwd = str(self._cfg.paths.workspaces_root_dir)
         self._cfg.paths.workspaces_root_dir.mkdir(parents=True, exist_ok=True)

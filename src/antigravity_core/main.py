@@ -290,6 +290,8 @@ async def run_service(static_config: StaticConfig) -> None:
     await scheduler_service.start_and_hydrate()
     await sensor_service.start_and_hydrate()
     await control_panel_ui.render_and_pin_dashboard(recreate_at_bottom=False)
+    enabled_accounts = await account_repo.list_enabled_accounts()
+    cli_inspector.start_background_prewarm(enabled_accounts)
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()

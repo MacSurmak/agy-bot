@@ -174,8 +174,11 @@ def _map_invite_token(row: InviteTokenRow) -> InviteToken:
 class SettingsRepository:
     def __init__(self, db: DatabaseManager) -> None:
         self._db = db
+        self._cached_settings: DynamicSettings | None = None
 
     async def load_settings(self) -> DynamicSettings:
+        if self._cached_settings is not None:
+            return self._cached_settings
         async with self._db.session() as session:
             stmt = select(SystemSettingRow)
             rows = (await session.scalars(stmt)).all()
@@ -206,7 +209,9 @@ class SettingsRepository:
                 )
                 await session.flush()
 
-            return parse_dynamic_settings(raw_map)
+            parsed = parse_dynamic_settings(raw_map)
+            self._cached_settings = parsed
+            return parsed
 
     async def list_all_with_descriptions(self) -> list[tuple[str, Any, str, datetime]]:
         async with self._db.session() as session:
@@ -261,8 +266,10 @@ class SettingsRepository:
 
             stmt = select(SystemSettingRow)
             all_rows = (await session.scalars(stmt)).all()
-            raw_map: dict[str, Any] = {r.key: r.value_json for r in all_rows}
-            return parse_dynamic_settings(raw_map)
+            raw_map = {r.key: r.value_json for r in all_rows}
+            parsed = parse_dynamic_settings(raw_map)
+            self._cached_settings = parsed
+            return parsed
 
 
 class AccountRepository:

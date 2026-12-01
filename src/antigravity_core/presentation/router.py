@@ -1,3 +1,4 @@
+import asyncio
 from typing import Final
 
 from loguru import logger
@@ -18,6 +19,8 @@ from antigravity_core.presentation.control_panel_ui import ControlPanelUI
 from antigravity_core.presentation.tg_renderer import extract_incoming_message_markdown
 from antigravity_core.presentation.workspace_topic_ui import WorkspaceTopicUI
 
+_WS_MIN_ACTION_PARTS: Final[int] = 2
+_WS_MIN_TOPIC_PARTS: Final[int] = 3
 _INSTANT_ACK_CP_EXACT: Final[frozenset[str]] = frozenset(
     {
         "cp:refresh",
@@ -27,12 +30,35 @@ _INSTANT_ACK_CP_EXACT: Final[frozenset[str]] = frozenset(
         "cp:tasks_menu",
         "cp:settings_menu",
         "cp:access_menu",
+        "cp:show_ssh_key",
+        "cp:new_topic",
     }
 )
 _INSTANT_ACK_CP_PREFIXES: Final[tuple[str, ...]] = (
     "cp:auth_page:",
     "cp:acc_view:",
     "cp:hosts_page:",
+    "cp:edit_set:",
+    "cp:def_mgrp:",
+)
+_INSTANT_ACK_WS_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "close_sub",
+        "back_card",
+        "flush_files",
+        "confirm_dir",
+        "custom_dir",
+        "sudo_ok",
+        "sudo_cb",
+        "sudo_no",
+        "ssh_keyonly",
+        "ssh_keyready",
+        "history",
+        "models",
+        "mgrp",
+        "accounts",
+        "dirs",
+    }
 )
 
 
@@ -40,6 +66,11 @@ def _should_instant_ack_cp(data_str: str) -> bool:
     return data_str in _INSTANT_ACK_CP_EXACT or data_str.startswith(
         _INSTANT_ACK_CP_PREFIXES
     )
+
+
+def _should_instant_ack_ws(data_str: str) -> bool:
+    parts = data_str.split(":", _WS_MIN_TOPIC_PARTS)
+    return len(parts) >= _WS_MIN_ACTION_PARTS and parts[1] in _INSTANT_ACK_WS_ACTIONS
 
 
 def extract_topic_id(message: Message) -> int:
@@ -79,6 +110,15 @@ class TelegramEventRouter:
         self._batcher = batcher
         self._cp_ui = control_panel_ui
         self._ws_ui = workspace_ui
+        self._ack_tasks: set[asyncio.Task[None]] = set()
+
+    def _fire_instant_ack(self, event: events.CallbackQuery.Event) -> None:
+        async def _ack() -> None:
+            await event.answer()
+
+        task = asyncio.create_task(_ack())
+        self._ack_tasks.add(task)
+        task.add_done_callback(self._ack_tasks.discard)
 
     def register_handlers(self) -> None:
         self._client.add_event_handler(
@@ -180,16 +220,22 @@ class TelegramEventRouter:
                 await event.answer(lex.router_toast_owner_only, alert=True)
                 return
             if _should_instant_ack_cp(data_str):
-                await event.answer()
+                self._fire_instant_ack(event)
             await self._cp_ui.handle_callback(event, data_str)
             return
 
         if data_str.startswith("ws:"):
             parts = data_str.split(":")
-            topic_id = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 1
+            topic_id = (
+                int(parts[2])
+                if len(parts) >= _WS_MIN_TOPIC_PARTS and parts[2].isdigit()
+                else 1
+            )
             if not await self._check_authorized(sender_id, topic_id):
                 settings = await self._settings_repo.load_settings()
                 lex = get_lexicon(settings.ui_language)
                 await event.answer(lex.router_toast_access_denied, alert=True)
                 return
+            if _should_instant_ack_ws(data_str):
+                self._fire_instant_ack(event)
             await self._ws_ui.handle_callback(event, data_str)
