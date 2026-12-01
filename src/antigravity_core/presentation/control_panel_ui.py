@@ -664,8 +664,9 @@ class ControlPanelUI:
     async def _create_topic_immediately(
         self, event: events.CallbackQuery.Event, lex: UiLexicon
     ) -> None:
+        await event.answer()
         try:
-            temp_title = f"💬 {lex.cp_new_topic_default_title}"
+            temp_title = lex.cp_new_topic_default_title
             placeholder_dir = str(self._cfg.paths.workspaces_root_dir / "pending_topic")
             topic = await self._topic_lifecycle.create_forum_topic_with_card(
                 title=temp_title,
@@ -696,11 +697,6 @@ class ControlPanelUI:
                 buttons=[[Button.url(lex.btn_cp_open_topic, topic_url)]],
             )
             self._last_cp_msg_id = max(self._last_cp_msg_id, sent_link.id)
-            await event.answer(
-                lex.cp_new_topic_created.format(
-                    title=final_title, topic_id=topic.topic_id
-                )
-            )
         except (RPCError, OSError) as exc:
             max_err = self._cfg.limits.error_summary_max_chars
             err_detail = f"{type(exc).__name__}: {exc}"[:max_err]

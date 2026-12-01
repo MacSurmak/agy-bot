@@ -244,7 +244,7 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_setting_updated="✅ Параметр `{key}` обновлен: `{value_json}`.",
     cp_setting_update_failed="❌ Ошибка валидации параметра `{key}`:\n`{error}`",
     # Workspace Topic Interactive Messages & Toasts
-    ws_auto_topic_title="💬 Новый диалог #{topic_id}",
+    ws_auto_topic_title="Новый диалог #{topic_id}",
     ws_folder_confirm_prompt=(
         "📂 **Выбор рабочей папки для топика**\n"
         "По умолчанию назначена папка:\n`{workspace_path}`\n"

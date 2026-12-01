@@ -1,3 +1,5 @@
+from typing import Final
+
 from loguru import logger
 from telethon import TelegramClient, events
 from telethon.tl.custom import Message
@@ -15,6 +17,29 @@ from antigravity_core.lexicon import get_lexicon
 from antigravity_core.presentation.control_panel_ui import ControlPanelUI
 from antigravity_core.presentation.tg_renderer import extract_incoming_message_markdown
 from antigravity_core.presentation.workspace_topic_ui import WorkspaceTopicUI
+
+_INSTANT_ACK_CP_EXACT: Final[frozenset[str]] = frozenset(
+    {
+        "cp:refresh",
+        "cp:auth_menu",
+        "cp:switch_default_acc",
+        "cp:remount_hosts",
+        "cp:tasks_menu",
+        "cp:settings_menu",
+        "cp:access_menu",
+    }
+)
+_INSTANT_ACK_CP_PREFIXES: Final[tuple[str, ...]] = (
+    "cp:auth_page:",
+    "cp:acc_view:",
+    "cp:hosts_page:",
+)
+
+
+def _should_instant_ack_cp(data_str: str) -> bool:
+    return data_str in _INSTANT_ACK_CP_EXACT or data_str.startswith(
+        _INSTANT_ACK_CP_PREFIXES
+    )
 
 
 def extract_topic_id(message: Message) -> int:
@@ -154,6 +179,8 @@ class TelegramEventRouter:
                 lex = get_lexicon(settings.ui_language)
                 await event.answer(lex.router_toast_owner_only, alert=True)
                 return
+            if _should_instant_ack_cp(data_str):
+                await event.answer()
             await self._cp_ui.handle_callback(event, data_str)
             return
 

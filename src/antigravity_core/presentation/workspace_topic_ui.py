@@ -12,7 +12,6 @@ from loguru import logger
 from telethon import TelegramClient, events
 from telethon.errors import MessageNotModifiedError, RPCError
 from telethon.tl.custom import Button, Message
-from telethon.tl.types import TypeMessageEntity
 
 from antigravity_core.application.topic_lifecycle import TopicLifecycleService
 from antigravity_core.application.turn_orchestrator import TurnOrchestrator
@@ -53,12 +52,13 @@ from antigravity_core.presentation.formatters import (
     split_rich_markdown_chunks,
 )
 from antigravity_core.presentation.tg_renderer import (
-    edit_rich_html_or_standard_message,
     edit_rich_or_standard_message,
-    send_rich_html_or_standard_message,
     send_rich_or_standard_message,
-    supports_native_rich_html,
     supports_native_rich_output,
+)
+from antigravity_core.presentation.trace_stream_renderer import (
+    TraceStreamRenderer,
+    TraceStreamState,
 )
 from antigravity_core.presentation.keyboards import (
     build_live_progress_keyboard,
@@ -248,7 +248,10 @@ class WorkspaceTopicUI:
         self._awaiting_custom_dir_topics: set[int] = set()
         self._password_prompt_msgs: dict[int, tuple[str, int]] = {}
         self._sudo_prompt_meta: dict[str, tuple[str, str]] = {}
-        self._relocate_trace_topics: set[int] = set()
+        self._trace_renderer = TraceStreamRenderer(
+            client=client,
+            forum_chat_id=static_config.telegram.forum_chat_id,
+        )
         self._topic_locks: dict[int, asyncio.Lock] = {}
         self._staged_media_msg_ids: dict[int, int] = {}
         self._flush_staged_cb: Callable[[int, str], Awaitable[bool]] | None = None
@@ -321,7 +324,6 @@ class WorkspaceTopicUI:
             ],
         )
         self._password_prompt_msgs[topic_id] = (target_label, sent.id)
-        self._relocate_trace_topics.add(topic_id)
 
     async def acknowledge_password_received(self, topic_id: int) -> None:
         if topic_id not in self._password_prompt_msgs:
@@ -611,107 +613,6 @@ class WorkspaceTopicUI:
 
         return False
 
-    async def _sync_single_trace_page_list(
-        self,
-        topic_id: int,
-        trace_msgs: list[Message],
-        rendered_page_state: dict[int, tuple[str, bool]],
-        pages: list[tuple[str, list[TypeMessageEntity]]],
-        rich_html_pages: list[str],
-        is_final: bool,
-    ) -> None:
-        settings = await self._settings_repo.load_settings()
-        lex = get_lexicon(settings.ui_language)
-
-        if topic_id in self._relocate_trace_topics:
-            self._relocate_trace_topics.discard(topic_id)
-            old_ids = [m.id for m in trace_msgs]
-            if old_ids:
-                with contextlib.suppress(RPCError):
-                    await self._client.delete_messages(
-                        entity=self._cfg.telegram.forum_chat_id,
-                        message_ids=old_ids,
-                    )
-            trace_msgs.clear()
-            rendered_page_state.clear()
-
-        if supports_native_rich_html() and rich_html_pages and pages:
-            total_html = len(rich_html_pages)
-            for idx, html_page in enumerate(rich_html_pages):
-                fb_text, fb_ents = pages[min(idx, len(pages) - 1)]
-                has_cancel_btn = (not is_final) and (idx == total_html - 1)
-                kb = (
-                    build_live_progress_keyboard(lex, topic_id)
-                    if has_cancel_btn
-                    else None
-                )
-                desired_html = (html_page, has_cancel_btn)
-                if idx < len(trace_msgs):
-                    if (
-                        idx in rendered_page_state
-                        and rendered_page_state[idx] == desired_html
-                    ):
-                        continue
-                    with contextlib.suppress(MessageNotModifiedError, RPCError):
-                        await edit_rich_html_or_standard_message(
-                            client=self._client,
-                            chat_id=self._cfg.telegram.forum_chat_id,
-                            message_id=trace_msgs[idx].id,
-                            html_text=html_page,
-                            fallback_text=fb_text,
-                            fallback_entities=fb_ents,
-                            buttons=kb,
-                        )
-                        rendered_page_state[idx] = desired_html
-                else:
-                    with contextlib.suppress(RPCError):
-                        sent_html = await send_rich_html_or_standard_message(
-                            client=self._client,
-                            chat_id=self._cfg.telegram.forum_chat_id,
-                            html_text=html_page,
-                            fallback_text=fb_text,
-                            fallback_entities=fb_ents,
-                            reply_to=topic_id,
-                            top_msg_id=topic_id,
-                            silent=True,
-                            buttons=kb,
-                        )
-                        trace_msgs.append(sent_html)
-                        rendered_page_state[idx] = desired_html
-            return
-
-        total_pages = len(pages)
-        for idx, (page_text, ents) in enumerate(pages):
-            has_cancel_btn = (not is_final) and (idx == total_pages - 1)
-            desired_state = (page_text, has_cancel_btn)
-            kb = build_live_progress_keyboard(lex, topic_id) if has_cancel_btn else None
-
-            if idx < len(trace_msgs):
-                if idx in rendered_page_state and rendered_page_state[idx] == desired_state:
-                    continue
-                msg_id = trace_msgs[idx].id
-                with contextlib.suppress(MessageNotModifiedError, RPCError):
-                    await self._client.edit_message(
-                        entity=self._cfg.telegram.forum_chat_id,
-                        message=msg_id,
-                        text=page_text,
-                        formatting_entities=ents,
-                        buttons=kb,
-                    )
-                    rendered_page_state[idx] = desired_state
-            else:
-                with contextlib.suppress(RPCError):
-                    new_msg: Message = await self._client.send_message(
-                        entity=self._cfg.telegram.forum_chat_id,
-                        message=page_text,
-                        formatting_entities=ents,
-                        reply_to=topic_id,
-                        silent=True,
-                        buttons=kb,
-                    )
-                    trace_msgs.append(new_msg)
-                    rendered_page_state[idx] = desired_state
-
     async def _deliver_formatted_turn_output(
         self,
         topic_id: int,
@@ -775,48 +676,6 @@ class WorkspaceTopicUI:
                 ),
             )
 
-    async def _finalize_trace_messages(
-        self,
-        topic_id: int,
-        trace_msgs: list[Message],
-        rendered_page_state: dict[int, tuple[str, bool]],
-        sync_lock: asyncio.Lock,
-        final_pages: list[tuple[str, list[TypeMessageEntity]]],
-        final_rich_html_pages: list[str],
-    ) -> None:
-        if final_pages:
-            async with sync_lock:
-                await self._sync_single_trace_page_list(
-                    topic_id,
-                    trace_msgs,
-                    rendered_page_state,
-                    final_pages,
-                    final_rich_html_pages,
-                    True,
-                )
-            expected_count = (
-                len(final_rich_html_pages)
-                if supports_native_rich_html() and final_rich_html_pages
-                else len(final_pages)
-            )
-            if len(trace_msgs) > expected_count:
-                extra_ids = [m.id for m in trace_msgs[expected_count:]]
-                del trace_msgs[expected_count:]
-                if extra_ids:
-                    with contextlib.suppress(RPCError):
-                        await self._client.delete_messages(
-                            entity=self._cfg.telegram.forum_chat_id,
-                            message_ids=extra_ids,
-                        )
-        else:
-            del_ids = [m.id for m in trace_msgs]
-            if del_ids:
-                with contextlib.suppress(RPCError):
-                    await self._client.delete_messages(
-                        entity=self._cfg.telegram.forum_chat_id,
-                        message_ids=del_ids,
-                    )
-
     async def _handle_custom_dir_reply(
         self, topic_id: int, reply_to_msg_id: int, prompt: str
     ) -> None:
@@ -875,8 +734,7 @@ class WorkspaceTopicUI:
             silent=True,
             buttons=build_live_progress_keyboard(lex, topic_id),
         )
-        trace_msgs: list[Message] = [status_msg]
-        rendered_page_state: dict[int, tuple[str, bool]] = {}
+        trace_state = TraceStreamState(status_msg)
         sync_lock = asyncio.Lock()
 
         async def _flush_progress(progress: TurnProgressEvent, elapsed: float) -> None:
@@ -901,13 +759,13 @@ class WorkspaceTopicUI:
                 model_slug=topic.model_slug,
                 account_slug=acc_display,
             )
-            await self._sync_single_trace_page_list(
-                topic_id,
-                trace_msgs,
-                rendered_page_state,
-                pages,
-                rich_html_pages,
-                False,
+            await self._trace_renderer.sync_pages(
+                topic_id=topic_id,
+                state=trace_state,
+                lex=lex,
+                pages=pages,
+                rich_html_pages=rich_html_pages,
+                is_final=False,
             )
 
         flusher = _LiveTraceFlusher(
@@ -934,7 +792,7 @@ class WorkspaceTopicUI:
             max_err = self._cfg.limits.error_summary_max_chars
             err_short = str(exc)[:max_err]
             logger.error("Turn execution failed: topic_id={} error={}", topic_id, err_short)
-            last_mid = trace_msgs[-1].id
+            last_mid = trace_state.trace_msgs[-1].id
             with contextlib.suppress(RPCError):
                 await self._client.edit_message(
                     entity=self._cfg.telegram.forum_chat_id,
@@ -969,13 +827,13 @@ class WorkspaceTopicUI:
             model_slug=updated_topic.model_slug,
             account_slug=upd_acc_display,
         )
-        await self._finalize_trace_messages(
-            topic_id,
-            trace_msgs,
-            rendered_page_state,
-            sync_lock,
-            final_pages,
-            final_html_pages,
+        await self._trace_renderer.finalize_pages(
+            topic_id=topic_id,
+            state=trace_state,
+            lex=lex,
+            sync_lock=sync_lock,
+            final_pages=final_pages,
+            final_rich_html_pages=final_html_pages,
         )
 
         footer_bar = render_turn_footer(
@@ -1047,8 +905,7 @@ class WorkspaceTopicUI:
             silent=True,
             buttons=build_live_progress_keyboard(lex, topic_id),
         )
-        trace_msgs: list[Message] = [status_msg]
-        rendered_page_state: dict[int, tuple[str, bool]] = {}
+        trace_state = TraceStreamState(status_msg)
         sync_lock = asyncio.Lock()
 
         async def _flush_progress(progress: TurnProgressEvent, elapsed: float) -> None:
@@ -1073,13 +930,13 @@ class WorkspaceTopicUI:
                 model_slug=topic.model_slug,
                 account_slug=f"{badge_prefix} │ {acc_display}",
             )
-            await self._sync_single_trace_page_list(
-                topic_id,
-                trace_msgs,
-                rendered_page_state,
-                pages,
-                rich_html_pages,
-                False,
+            await self._trace_renderer.sync_pages(
+                topic_id=topic_id,
+                state=trace_state,
+                lex=lex,
+                pages=pages,
+                rich_html_pages=rich_html_pages,
+                is_final=False,
             )
 
         flusher = _LiveTraceFlusher(
@@ -1102,7 +959,7 @@ class WorkspaceTopicUI:
         except Exception as exc:
             await flusher.stop()
             max_err = self._cfg.limits.error_summary_max_chars
-            last_mid = trace_msgs[-1].id
+            last_mid = trace_state.trace_msgs[-1].id
             with contextlib.suppress(RPCError):
                 await self._client.edit_message(
                     entity=self._cfg.telegram.forum_chat_id,
@@ -1136,13 +993,13 @@ class WorkspaceTopicUI:
             model_slug=updated_topic.model_slug,
             account_slug=f"{badge_prefix} │ {upd_acc_display}",
         )
-        await self._finalize_trace_messages(
-            topic_id,
-            trace_msgs,
-            rendered_page_state,
-            sync_lock,
-            final_pages,
-            final_html_pages,
+        await self._trace_renderer.finalize_pages(
+            topic_id=topic_id,
+            state=trace_state,
+            lex=lex,
+            sync_lock=sync_lock,
+            final_pages=final_pages,
+            final_rich_html_pages=final_html_pages,
         )
 
         footer_bar = f"{badge_prefix}  │  " + render_turn_footer(
@@ -1281,12 +1138,15 @@ class WorkspaceTopicUI:
         topic_id: int,
     ) -> bool:
         if action == "close_sub":
+            await event.answer()
             await event.delete()
             return True
         if action == "back_card":
+            await event.answer()
             await self._edit_event_to_topic_passport(event, topic_id)
             return True
         if action == "flush_files":
+            await event.answer()
             self._staged_media_msg_ids.pop(topic_id, None)
             await event.delete()
             if self._flush_staged_cb is not None:
@@ -1295,13 +1155,14 @@ class WorkspaceTopicUI:
                 )
             return True
         if action == "clear_files":
+            await event.answer(lex.ws_toast_staged_media_cleared)
             self._staged_media_msg_ids.pop(topic_id, None)
             if self._clear_staged_cb is not None:
                 await self._clear_staged_cb(topic_id)
-            await event.answer(lex.ws_toast_staged_media_cleared)
             await event.delete()
             return True
         if action == "confirm_dir":
+            await event.answer()
             topic = await self._topic_repo.get_topic_strict(topic_id)
             with as_agent_identity(self._cfg.paths):
                 Path(topic.workspace_path).mkdir(parents=True, exist_ok=True)
@@ -1311,10 +1172,12 @@ class WorkspaceTopicUI:
             )
             return True
         if action == "custom_dir":
+            await event.answer()
             self._awaiting_custom_dir_topics.add(topic_id)
             await event.edit(lex.ws_custom_dir_prompt, buttons=None)
             return True
         if action == "new":
+            await event.answer(lex.ws_toast_new_session)
             topic = await self._lifecycle.reset_topic_session(topic_id)
             await self.refresh_pinned_card(topic_id)
             divider_md = render_new_session_divider(lex, topic)
@@ -1329,23 +1192,22 @@ class WorkspaceTopicUI:
                 silent=True,
                 buttons=None,
             )
-            await event.answer(lex.ws_toast_new_session)
             return True
         if action == "toggle_mode":
             updated = await self._lifecycle.toggle_execution_mode(topic_id)
-            await self.refresh_pinned_card(topic_id)
             await event.answer(
                 lex.ws_toast_mode_switched.format(mode=updated.execution_mode.value)
             )
+            await self.refresh_pinned_card(topic_id)
             return True
         if action == "cancel":
+            await event.answer(lex.ws_toast_turn_canceled)
             self._mount_mgr.cancel_topic_prompts(topic_id)
             await self._pool.cancel_active_turn(topic_id)
-            await event.answer(lex.ws_toast_turn_canceled)
             return True
         if action == "archive":
-            await self._lifecycle.archive_topic(topic_id)
             await event.answer(lex.ws_toast_topic_archived)
+            await self._lifecycle.archive_topic(topic_id)
             return True
         return False
 
@@ -1369,6 +1231,7 @@ class WorkspaceTopicUI:
             return True
 
         if action in ("sudo_ok", "sudo_cb", "sudo_no") and len(parts) >= _SUDO_CB_MIN_PARTS:
+            await event.answer()
             req_id = parts[3]
             decision_map = {
                 "sudo_ok": "allow",
@@ -1400,6 +1263,7 @@ class WorkspaceTopicUI:
             return True
 
         if action == "ssh_keyonly":
+            await event.answer()
             pub_key = await self._mount_mgr.ensure_local_ssh_keypair()
             target_lbl = (
                 self._password_prompt_msgs[topic_id][0]
@@ -1420,6 +1284,7 @@ class WorkspaceTopicUI:
             return True
 
         if action == "ssh_keyready":
+            await event.answer()
             target_lbl = (
                 self._password_prompt_msgs.pop(topic_id)[0]
                 if topic_id in self._password_prompt_msgs
@@ -1442,6 +1307,7 @@ class WorkspaceTopicUI:
         parts: list[str],
     ) -> None:
         if action == "history":
+            await event.answer()
             topic = await self._topic_repo.get_topic_strict(topic_id)
             sessions = await self._session_repo.list_topic_sessions(
                 topic_id,
@@ -1476,6 +1342,7 @@ class WorkspaceTopicUI:
             return
 
         if action == "models":
+            await event.answer()
             topic = await self._topic_repo.get_topic_strict(topic_id)
             account = await self._account_repo.get_by_id(topic.assigned_account_id)
             models = await self._inspector.list_available_models(account)
@@ -1501,6 +1368,7 @@ class WorkspaceTopicUI:
             return
 
         if action == "mgrp":
+            await event.answer()
             grp_idx = int(parts[3])
             topic = await self._topic_repo.get_topic_strict(topic_id)
             account = await self._account_repo.get_by_id(topic.assigned_account_id)
@@ -1538,6 +1406,7 @@ class WorkspaceTopicUI:
             return
 
         if action == "accounts":
+            await event.answer()
             topic = await self._topic_repo.get_topic_strict(topic_id)
             accounts = await self._account_repo.list_enabled_accounts()
             hdr = format_wide_header_block(lex.ws_select_account_prompt)
@@ -1563,6 +1432,7 @@ class WorkspaceTopicUI:
             return
 
         if action == "dirs":
+            await event.answer()
             choices = list_workspace_directories(
                 lex,
                 self._cfg.limits,

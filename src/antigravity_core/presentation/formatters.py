@@ -535,18 +535,19 @@ def _render_html_header(header_line: str) -> str:
 def _format_trace_blocks_as_html_pages(
     lex: UiLexicon,
     header_line: str,
-    footer_line: str,
+    static_footer_line: str,
+    active_footer_line: str,
     blocks: list[str],
     max_html_chars: int,
 ) -> list[str]:
-    """Paginates collapsible <details> trace blocks into Rich HTML messages below Telegram Show More cutoff."""
+    """Paginates collapsible <details> trace blocks into append-only immutable Rich HTML pages."""
     if not blocks:
         return [
             "\n".join(
                 [
                     _render_html_header(header_line),
                     RICH_SPACER_MENU,
-                    f"<hr><p><i>{html.escape(footer_line)}</i></p>",
+                    f"<hr><p><i>{html.escape(active_footer_line)}</i></p>",
                 ]
             )
         ]
@@ -589,14 +590,20 @@ def _format_trace_blocks_as_html_pages(
     total_pages = len(raw_pages)
     rendered: list[str] = []
     for idx, page_pieces in enumerate(raw_pages, start=1):
+        is_last_page = idx == total_pages
         if total_pages == 1:
             hdr_text = header_line
-            page_footer = footer_line
+            page_footer = active_footer_line
+        elif is_last_page:
+            hdr_text = lex.trace_active_page_suffix.format(
+                header=header_line, page_num=idx
+            )
+            page_footer = f"📄 {idx} | {active_footer_line}"
         else:
             hdr_text = lex.trace_active_page_suffix.format(
                 header=header_line, page_num=idx
             )
-            page_footer = f"📄 {idx}/{total_pages} | {footer_line}"
+            page_footer = f"📄 {idx} | {static_footer_line}"
         rendered.append(
             "\n".join(
                 [
@@ -619,7 +626,8 @@ def build_live_progress_rich_html_pages(
     account_slug: str,
 ) -> list[str]:
     short_header = lex.live_progress_header.split("(")[0].strip()
-    footer_line = f"⏱ {elapsed_sec:.1f}с | 🧠 {model_slug} | 👤 {account_slug}"
+    static_footer = f"🧠 {model_slug} | 👤 {account_slug}"
+    active_footer = f"⏱ {elapsed_sec:.1f}с | {static_footer}"
     all_blocks = _build_all_untruncated_blocks(
         lex=lex,
         limits=limits,
@@ -630,7 +638,12 @@ def build_live_progress_rich_html_pages(
         is_final=False,
     )
     return _format_trace_blocks_as_html_pages(
-        lex, short_header, footer_line, all_blocks, _MAX_RICH_HTML_PAGE_CHARS
+        lex,
+        short_header,
+        static_footer,
+        active_footer,
+        all_blocks,
+        _MAX_RICH_HTML_PAGE_CHARS,
     )
 
 
@@ -644,10 +657,11 @@ def build_final_trace_rich_html_pages(
     if not result.thinking_text and not result.tool_calls and not result.subagents:
         return []
     short_header = lex.trace_completed_header.split("(")[0].strip()
-    footer_line = (
+    static_footer = f"🧠 {model_slug} | 👤 {account_slug}"
+    active_footer = (
         f"⏱ {result.turn_delta_duration_sec:.1f}с | "
         f"⚙ шагов: {len(result.tool_calls)} | "
-        f"🧠 {model_slug} | 👤 {account_slug}"
+        f"{static_footer}"
     )
     all_blocks = _build_all_untruncated_blocks(
         lex=lex,
@@ -659,7 +673,12 @@ def build_final_trace_rich_html_pages(
         is_final=True,
     )
     return _format_trace_blocks_as_html_pages(
-        lex, short_header, footer_line, all_blocks, _MAX_RICH_HTML_PAGE_CHARS
+        lex,
+        short_header,
+        static_footer,
+        active_footer,
+        all_blocks,
+        _MAX_RICH_HTML_PAGE_CHARS,
     )
 
 

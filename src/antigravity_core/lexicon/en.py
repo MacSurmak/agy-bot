@@ -237,7 +237,7 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_setting_updated="✅ Updated setting `{key}` = `{value_json}`.",
     cp_setting_update_failed="❌ Validation failed for `{key}`:\n`{error}`",
     # Workspace Topic Interactive Messages & Toasts
-    ws_auto_topic_title="💬 New Chat #{topic_id}",
+    ws_auto_topic_title="New Chat #{topic_id}",
     ws_folder_confirm_prompt=(
         "📂 **Select Workspace Folder for Topic**\n"
         "Default assigned path:\n`{workspace_path}`\n"
