@@ -34,6 +34,12 @@ class TopicLifecycleService:
         self._settings_repo = settings_repo
         self._topic_repo = topic_repo
         self._account_repo = account_repo
+        self._bg_tasks: set[asyncio.Task[None]] = set()
+
+    def _evict_worker_in_background(self, topic_id: int) -> None:
+        task = asyncio.create_task(self._pool.evict_topic_worker(topic_id))
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def create_forum_topic_with_card(
         self,
@@ -70,15 +76,19 @@ class TopicLifecycleService:
         return topic
 
     async def reset_topic_session(self, topic_id: int) -> ForumTopic:
-        """Implements /new without deleting any Telegram messages: evicts warm worker and clears active UUID."""
-        await self._pool.evict_topic_worker(topic_id)
-        return await self._topic_repo.set_active_conversation(topic_id, None)
+        """Implements /new without deleting any Telegram messages: evicts warm worker in background and clears active UUID."""
+        updated = await self._topic_repo.set_active_conversation(topic_id, None)
+        self._evict_worker_in_background(topic_id)
+        return updated
 
     async def resume_past_session(
         self, topic_id: int, conversation_id: UUID
     ) -> ForumTopic:
-        await self._pool.evict_topic_worker(topic_id)
-        return await self._topic_repo.set_active_conversation(topic_id, conversation_id)
+        updated = await self._topic_repo.set_active_conversation(
+            topic_id, conversation_id
+        )
+        self._evict_worker_in_background(topic_id)
+        return updated
 
     async def toggle_execution_mode(self, topic_id: int) -> ForumTopic:
         topic = await self._topic_repo.get_topic_strict(topic_id)
@@ -88,7 +98,7 @@ class TopicLifecycleService:
             else ExecutionMode.FULL_ACCESS
         )
         updated = await self._topic_repo.update_execution_mode(topic_id, new_mode)
-        await self._pool.evict_topic_worker(topic_id)
+        self._evict_worker_in_background(topic_id)
         return updated
 
     async def toggle_sudo_carte_blanche(self, topic_id: int) -> ForumTopic:
@@ -105,12 +115,12 @@ class TopicLifecycleService:
             topic_id=topic_id,
             model_slug=model_slug,
         )
-        await self._pool.evict_topic_worker(topic_id)
+        self._evict_worker_in_background(topic_id)
         return updated
 
     async def switch_topic_account(self, topic_id: int, account_id: int) -> ForumTopic:
         updated = await self._topic_repo.update_assigned_account(topic_id, account_id)
-        await self._pool.evict_topic_worker(topic_id)
+        self._evict_worker_in_background(topic_id)
         return updated
 
     async def _bg_rename_forum_topic(

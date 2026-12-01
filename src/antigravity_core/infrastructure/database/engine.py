@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from antigravity_core.config.static_config import DatabaseStaticConfig
+from typing import Final
+
 from antigravity_core.domain.exceptions import StartupValidationError
+
+_DB_POOL_RECYCLE_SEC: Final[int] = 300
 
 
 class DatabaseManager:
@@ -23,7 +27,7 @@ class DatabaseManager:
             pool_size=db_config.pool_size,
             max_overflow=db_config.max_overflow,
             pool_timeout=db_config.pool_timeout_sec,
-            pool_pre_ping=True,
+            pool_recycle=_DB_POOL_RECYCLE_SEC,
         )
         self._session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             bind=self._engine,

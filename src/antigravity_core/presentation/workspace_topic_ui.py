@@ -254,7 +254,16 @@ class WorkspaceTopicUI:
         )
         self._topic_locks: dict[int, asyncio.Lock] = {}
         self._staged_media_msg_ids: dict[int, int] = {}
+        self._bg_tasks: set[asyncio.Task[None]] = set()
         self._flush_staged_cb: Callable[[int, str], Awaitable[bool]] | None = None
+
+    def _spawn_bg_task(self, coro: Awaitable[None]) -> None:
+        async def _runner() -> None:
+            await coro
+
+        task = asyncio.create_task(_runner())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
         self._clear_staged_cb: Callable[[int], Awaitable[int]] | None = None
         self._active_turn_msg_cb: Callable[[int, int | None], None] | None = None
 
@@ -1432,8 +1441,8 @@ class WorkspaceTopicUI:
             return
 
         if action == "dirs":
-            await event.answer()
-            choices = list_workspace_directories(
+            choices = await asyncio.to_thread(
+                list_workspace_directories,
                 lex,
                 self._cfg.limits,
                 self._cfg.paths.workspaces_root_dir,
@@ -1449,12 +1458,12 @@ class WorkspaceTopicUI:
                 fallback_entities=None,
                 buttons=build_workspace_dir_picker_keyboard(lex, topic_id, choices),
             )
-            await event.answer()
             return
 
         if action == "set_dir":
             idx = int(parts[3])
-            choices = list_workspace_directories(
+            choices = await asyncio.to_thread(
+                list_workspace_directories,
                 lex,
                 self._cfg.limits,
                 self._cfg.paths.workspaces_root_dir,
@@ -1463,7 +1472,7 @@ class WorkspaceTopicUI:
             if 0 <= idx < len(choices):
                 _label, target_path = choices[idx]
                 await self._topic_repo.update_workspace_path(topic_id, target_path)
-                await self._pool.evict_topic_worker(topic_id)
+                self._spawn_bg_task(self._pool.evict_topic_worker(topic_id))
                 await event.answer(
                     lex.ws_workspace_updated_msg.format(workspace_path=target_path)
                 )
@@ -1472,15 +1481,20 @@ class WorkspaceTopicUI:
     async def _edit_event_to_topic_passport(
         self, event: events.CallbackQuery.Event, topic_id: int
     ) -> None:
-        topic = await self._topic_repo.get_topic_strict(topic_id)
-        account = await self._account_repo.get_by_id(topic.assigned_account_id)
-        settings = await self._settings_repo.load_settings()
-        active_session = (
-            await self._session_repo.get_session(topic.active_conversation_id)
-            if topic.active_conversation_id is not None
-            else None
+        topic, settings, snapshots = await asyncio.gather(
+            self._topic_repo.get_topic_strict(topic_id),
+            self._settings_repo.load_settings(),
+            self._pool.get_pool_snapshots(),
         )
-        snapshots = await self._pool.get_pool_snapshots()
+        if topic.active_conversation_id is not None:
+            account, active_session = await asyncio.gather(
+                self._account_repo.get_by_id(topic.assigned_account_id),
+                self._session_repo.get_session(topic.active_conversation_id),
+            )
+        else:
+            account = await self._account_repo.get_by_id(topic.assigned_account_id)
+            active_session = None
+
         is_warm = any(s.topic_id == topic_id and s.is_warm for s in snapshots)
         lex = get_lexicon(settings.ui_language)
         card_text = render_topic_header_card(
@@ -1503,6 +1517,5 @@ class WorkspaceTopicUI:
                 fallback_entities=None,
                 buttons=buttons,
             )
-        await event.answer()
         if topic.pinned_card_msg_id is not None and topic.pinned_card_msg_id != event.message_id:
-            await self.refresh_pinned_card(topic_id)
+            self._spawn_bg_task(self.refresh_pinned_card(topic_id))

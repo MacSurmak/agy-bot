@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable
 import contextlib
 import secrets
 import shutil
@@ -118,6 +119,15 @@ class ControlPanelUI:
         self._state: _ControlPanelInteractiveState | None = None
         self._last_cp_msg_id: int = 0
         self._pending_host_onboarding: dict[str, asyncio.Future[None]] = {}
+        self._bg_tasks: set[asyncio.Task[None]] = set()
+
+    def _spawn_bg_task(self, coro: Awaitable[None]) -> None:
+        async def _runner() -> None:
+            await coro
+
+        task = asyncio.create_task(_runner())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def _load_lexicon(self) -> UiLexicon:
         settings = await self._settings_repo.load_settings()
@@ -188,9 +198,22 @@ class ControlPanelUI:
             )
 
     async def _build_dashboard_text(self) -> tuple[UiLexicon, str]:
-        accounts = await self._account_repo.list_accounts()
-        hosts = await self._host_repo.list_hosts()
-        creds = await self._cred_repo.list_credentials()
+        settings = await self._settings_repo.load_settings()
+        (
+            accounts,
+            hosts,
+            creds,
+            pool_snapshots,
+            tasks,
+            sensors,
+        ) = await asyncio.gather(
+            self._account_repo.list_accounts(),
+            self._host_repo.list_hosts(),
+            self._cred_repo.list_credentials(),
+            self._pool.get_pool_snapshots(),
+            self._scheduler.list_tasks(topic_id=None),
+            self._sensors.list_sensors(topic_id=None),
+        )
         known_keys = {f"{h.ssh_user}@{h.alias}:{h.ssh_port}" for h in hosts}
         combined_hosts = list(hosts)
         mount_statuses: dict[str, bool] = {}
@@ -223,10 +246,6 @@ class ControlPanelUI:
                 )
                 mount_statuses[c.credential_key] = c.key_provisioned
 
-        pool_snapshots = await self._pool.get_pool_snapshots()
-        tasks = await self._scheduler.list_tasks(topic_id=None)
-        sensors = await self._sensors.list_sensors(topic_id=None)
-        settings = await self._settings_repo.load_settings()
         lex = get_lexicon(settings.ui_language)
 
         return lex, render_control_panel_dashboard(
@@ -241,19 +260,29 @@ class ControlPanelUI:
             sensors=sensors,
         )
 
-    async def _send_fresh_bottom_panel(
-        self, text: str, buttons: list[list[Button]]
+    async def _finalize_bottom_panel_bg(
+        self, old_msg_id: int | None, new_msg_id: int
     ) -> None:
-        """Deletes the previous Control-Panel card above and posts a fresh one at the very bottom."""
-        cp_topic_id = self._cfg.telegram.control_panel_topic_id
-        stored_msg_id = await self._settings_repo.get_dashboard_msg_id()
-        if stored_msg_id is not None:
+        await self._settings_repo.set_dashboard_msg_id(new_msg_id)
+        if old_msg_id is not None:
             with contextlib.suppress(RPCError):
                 await self._client.delete_messages(
                     entity=self._cfg.telegram.forum_chat_id,
-                    message_ids=[stored_msg_id],
+                    message_ids=[old_msg_id],
                 )
+        with contextlib.suppress(RPCError):
+            await self._client.pin_message(
+                entity=self._cfg.telegram.forum_chat_id,
+                message=new_msg_id,
+                notify=False,
+            )
 
+    async def _send_fresh_bottom_panel(
+        self, text: str, buttons: list[list[Button]]
+    ) -> None:
+        """Posts a fresh Control-Panel card at the bottom and cleans up/pins asynchronously."""
+        cp_topic_id = self._cfg.telegram.control_panel_topic_id
+        stored_msg_id = await self._settings_repo.get_dashboard_msg_id()
         msg = await send_rich_or_standard_message(
             client=self._client,
             chat_id=self._cfg.telegram.forum_chat_id,
@@ -266,13 +295,7 @@ class ControlPanelUI:
             buttons=buttons,
         )
         self._last_cp_msg_id = max(self._last_cp_msg_id, msg.id)
-        await self._settings_repo.set_dashboard_msg_id(msg.id)
-        with contextlib.suppress(RPCError):
-            await self._client.pin_message(
-                entity=self._cfg.telegram.forum_chat_id,
-                message=msg.id,
-                notify=False,
-            )
+        self._spawn_bg_task(self._finalize_bottom_panel_bg(stored_msg_id, msg.id))
 
     async def _update_or_recreate_panel(
         self,
@@ -782,8 +805,10 @@ class ControlPanelUI:
     async def _render_hosts_and_credentials_menu(
         self, event: events.CallbackQuery.Event, lex: UiLexicon, page: int
     ) -> None:
-        hosts = await self._host_repo.list_hosts()
-        creds = await self._cred_repo.list_credentials()
+        hosts, creds = await asyncio.gather(
+            self._host_repo.list_hosts(),
+            self._cred_repo.list_credentials(),
+        )
         cred_map = {c.credential_key: c for c in creds}
 
         matched_cred_keys: set[str] = set()
