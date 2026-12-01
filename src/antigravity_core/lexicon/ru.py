@@ -453,4 +453,37 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_cp_hosts_update_rtk_all="🔄 Обновить RTK на всех хостах",
     cp_toast_rtk_batch_started="⏳ Проверяю и обновляю RTK на всех хостах...",
     cp_rtk_batch_summary="✅ **Пакетное обновление RTK завершено:** проверено `{checked}`, обновлено `{updated}`.",
+    btn_cp_ssh_identities="👤 Профили SSH",
+    btn_cp_hosts_batch_add="➕ Добавить хосты",
+    cp_id_menu_title="👤 Профили SSH (Identities)",
+    cp_id_menu_empty="Нет сохранённых SSH-профилей. Создайте профиль, чтобы массово подключать серверы.",
+    cp_id_row_line="- `{slug}` → `{username}` | sudo: {sudo_state}",
+    cp_id_sudo_set="🔐 задан",
+    cp_id_sudo_unset="—",
+    btn_cp_id_add="➕ Новый профиль SSH",
+    btn_cp_id_delete="🗑 {slug}",
+    cp_id_add_prompt=(
+        "Отправьте одной строкой: `slug username [sudo_password]`\n\n"
+        "Пример: `homelab macsurmak` или `homelab macsurmak MySecretPass`\n"
+        "🔒 *Ваше сообщение будет автоматически удалено из чата сразу после обработки.*"
+    ),
+    cp_id_saved_ok="✅ SSH-профиль `{slug}` (`{username}`) сохранён.",
+    cp_id_invalid_format="❌ Неверный формат. Укажите минимум 2 слова: `slug username [sudo_password]`.",
+    cp_id_deleted="🗑 Профиль `{slug}` удалён.",
+    cp_batch_pick_id_title="➕ Массовое добавление хостов",
+    cp_batch_no_identities="Сначала создайте хотя бы один профиль SSH, затем добавляйте серверы.",
+    cp_batch_input_prompt=(
+        "Выбран профиль: `{slug}` (`{username}`).\n\n"
+        "Отправьте список серверов (по одному на строку):\n"
+        "`alias hostname [port] [jump_host]`\n\n"
+        "Пример:\n"
+        "`pve-media 192.168.10.50`\n"
+        "`bigcomp 192.168.1.100 22 b650mt`"
+    ),
+    cp_batch_probing_status="⏳ Параллельно проверяю SSH-доступность, права и RTK для `{count}` хостов...",
+    cp_batch_receipt_title="📋 Квитанция импорта хостов",
+    cp_batch_row_ok="- ✅ `{alias}` (`{target}`) — `{priv}` · `{arch}` · RTK: {rtk}",
+    cp_batch_row_auth_fail="- 🔑 `{alias}` (`{target}`) — ключ не авторизован (`ssh-copy-id -i ~/.ssh/id_ed25519.pub -p {port} {user}@{host}`)",
+    cp_batch_row_unreachable="- ❌ `{alias}` (`{target}`) — `{detail}`",
+    cp_batch_invalid_input="❌ Не найдено корректных строк. Формат: `alias hostname [port] [jump_host]`.",
 )

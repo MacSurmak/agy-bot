@@ -354,3 +354,27 @@ class UiLexicon:
     btn_cp_hosts_update_rtk_all: str
     cp_toast_rtk_batch_started: str
     cp_rtk_batch_summary: str
+
+    # SSH Identities & Batch Host Import
+    btn_cp_ssh_identities: str
+    btn_cp_hosts_batch_add: str
+    cp_id_menu_title: str
+    cp_id_menu_empty: str
+    cp_id_row_line: str
+    cp_id_sudo_set: str
+    cp_id_sudo_unset: str
+    btn_cp_id_add: str
+    btn_cp_id_delete: str
+    cp_id_add_prompt: str
+    cp_id_saved_ok: str
+    cp_id_invalid_format: str
+    cp_id_deleted: str
+    cp_batch_pick_id_title: str
+    cp_batch_no_identities: str
+    cp_batch_input_prompt: str
+    cp_batch_probing_status: str
+    cp_batch_receipt_title: str
+    cp_batch_row_ok: str
+    cp_batch_row_auth_fail: str
+    cp_batch_row_unreachable: str
+    cp_batch_invalid_input: str

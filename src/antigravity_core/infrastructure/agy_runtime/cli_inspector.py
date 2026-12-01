@@ -5,6 +5,8 @@ import re
 import time
 from typing import Final
 
+from loguru import logger
+
 from antigravity_core.config.static_config import StaticConfig
 from antigravity_core.domain.exceptions import AgyProcessError
 from antigravity_core.domain.models import GoogleAccount, QuotaJsonValue
@@ -69,6 +71,16 @@ class AgyCliInspector:
         self._models_cache: dict[int, tuple[float, list[str]]] = {}
         self._inflight_refresh: dict[int, asyncio.Task[list[str]]] = {}
 
+    def _on_prewarm_done(self, account_id: int, task: asyncio.Task[list[str]]) -> None:
+        self._inflight_refresh.pop(account_id, None)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).warning(
+                    "Background model cache prewarm failed for account_id={}",
+                    account_id,
+                )
+
     def start_background_prewarm(self, accounts: list[GoogleAccount]) -> None:
         """Pre-populates available models cache in background so UI pickers open instantly."""
         for account in accounts:
@@ -76,8 +88,8 @@ class AgyCliInspector:
                 task = asyncio.create_task(self._fetch_and_cache_models(account))
                 self._inflight_refresh[account.id] = task
                 task.add_done_callback(
-                    lambda _t, acc_id=account.id: self._inflight_refresh.pop(
-                        acc_id, None
+                    lambda finished, acc_id=account.id: self._on_prewarm_done(
+                        acc_id, finished
                     )
                 )
 

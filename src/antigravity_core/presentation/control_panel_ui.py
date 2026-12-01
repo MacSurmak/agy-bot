@@ -84,6 +84,7 @@ class _ControlPanelInteractiveState:
     setting_key: str | None
     pending_oauth: PendingOAuthSession | None
     is_new_staged_account: bool
+    selected_identity_slug: str | None
 
 
 class ControlPanelUI:
@@ -131,12 +132,16 @@ class ControlPanelUI:
         self._access_repo = access_repo
         self._rtk_manager = rtk_manager
         self._hosts_ui = HostsPanelUI(
+            static_config=static_config,
+            bootstrapper=bootstrapper,
+            vault=vault,
             host_repo=host_repo,
             identity_repo=identity_repo,
             cred_repo=cred_repo,
             mount_mgr=mount_mgr,
             rtk_manager=rtk_manager,
             safe_edit_cb=self._safe_edit_event,
+            enter_input_mode_cb=self._enter_hosts_input_mode,
         )
         self._state: _ControlPanelInteractiveState | None = None
         self._last_cp_msg_id: int = 0
@@ -157,6 +162,17 @@ class ControlPanelUI:
         task = asyncio.create_task(_runner())
         self._bg_tasks.add(task)
         task.add_done_callback(self._on_bg_task_done)
+
+    def _enter_hosts_input_mode(
+        self, mode: str, identity_slug: str | None
+    ) -> None:
+        self._state = _ControlPanelInteractiveState(
+            mode=mode,
+            setting_key=None,
+            pending_oauth=None,
+            is_new_staged_account=False,
+            selected_identity_slug=identity_slug,
+        )
 
     async def _load_lexicon(self) -> UiLexicon:
         settings = await self._settings_repo.load_settings()
@@ -375,6 +391,33 @@ class ControlPanelUI:
             )
             return
 
+        if state.mode == "await_identity_input":
+            with contextlib.suppress(RPCError):
+                await event.delete()
+            lex = await self._load_lexicon()
+            text, buttons = await self._hosts_ui.process_identity_input(lex, raw_text)
+            await self._send_fresh_bottom_panel(text, buttons)
+            return
+
+        if (
+            state.mode == "await_batch_hosts_input"
+            and state.selected_identity_slug is not None
+        ):
+            lex = await self._load_lexicon()
+            line_count = sum(
+                1
+                for ln in raw_text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            )
+            await self._send_fresh_bottom_panel(
+                lex.cp_batch_probing_status.format(count=line_count), []
+            )
+            text, buttons = await self._hosts_ui.process_batch_hosts_input(
+                lex, state.selected_identity_slug, raw_text
+            )
+            await self._send_fresh_bottom_panel(text, buttons)
+            return
+
         await self.render_and_pin_dashboard(recreate_at_bottom=True)
 
     async def handle_callback(
@@ -480,7 +523,10 @@ class ControlPanelUI:
             await self._render_hosts_and_credentials_menu(event, lex, page)
             return
 
-        if data_str.startswith("cp:host_") or data_str == "cp:hosts_rtk_update_all":
+        if (
+            data_str.startswith(("cp:host_", "cp:id_", "cp:hosts_batch"))
+            or data_str == "cp:hosts_rtk_update_all"
+        ):
             await self._hosts_ui.handle_callback(
                 event, lex, data_str, self._pending_host_onboarding
             )
@@ -683,6 +729,7 @@ class ControlPanelUI:
             setting_key=None,
             pending_oauth=pending,
             is_new_staged_account=is_new_staged,
+            selected_identity_slug=None,
         )
         await self._update_or_recreate_panel(
             event,
@@ -947,6 +994,12 @@ class ControlPanelUI:
                 total=total, page=curr_page + 1, total_pages=max_page + 1
             )
             + "*"
+        )
+        rows.append(
+            [
+                Button.inline(lex.btn_cp_ssh_identities, b"cp:id_menu"),
+                Button.inline(lex.btn_cp_hosts_batch_add, b"cp:hosts_batch_add"),
+            ]
         )
         if hosts:
             rows.append(

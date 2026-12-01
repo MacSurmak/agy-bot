@@ -36,10 +36,19 @@ class TopicLifecycleService:
         self._account_repo = account_repo
         self._bg_tasks: set[asyncio.Task[None]] = set()
 
+    def _on_bg_task_done(self, task: asyncio.Task[None]) -> None:
+        self._bg_tasks.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).error(
+                    "TopicLifecycleService background task failed"
+                )
+
     def _evict_worker_in_background(self, topic_id: int) -> None:
         task = asyncio.create_task(self._pool.evict_topic_worker(topic_id))
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        task.add_done_callback(self._on_bg_task_done)
 
     async def create_forum_topic_with_card(
         self,
@@ -142,9 +151,11 @@ class TopicLifecycleService:
         updated = await self._topic_repo.update_topic_title(
             topic_id=topic_id, new_title=clean_title
         )
-        asyncio.create_task(
+        rename_task = asyncio.create_task(
             self._bg_rename_forum_topic(topic_id, clean_title, icon_emoji)
         )
+        self._bg_tasks.add(rename_task)
+        rename_task.add_done_callback(self._on_bg_task_done)
         return updated
 
     async def archive_topic(self, topic_id: int) -> ForumTopic:

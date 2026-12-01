@@ -16,13 +16,14 @@ from typing import Final
 from loguru import logger
 
 from antigravity_core.config.static_config import StaticConfig
-from antigravity_core.domain.enums import ExecutionMode
+from antigravity_core.domain.enums import ExecutionMode, HostPrivilegeMode
 from antigravity_core.domain.exceptions import RemoteMountError
 from antigravity_core.domain.models import RemoteHost, SshCredential
 from antigravity_core.infrastructure.crypto.fernet_vault import FernetVault
 from antigravity_core.infrastructure.database.repositories import (
     RemoteHostRepository,
     SshCredentialRepository,
+    SshIdentityRepository,
     TopicRepository,
 )
 from antigravity_core.infrastructure.process_ownership import (
@@ -66,6 +67,7 @@ class RemoteMountManager:
         self._vault: FernetVault | None = None
         self._cred_repo: SshCredentialRepository | None = None
         self._host_repo: RemoteHostRepository | None = None
+        self._identity_repo: SshIdentityRepository | None = None
         self._topic_repo: TopicRepository | None = None
         self._on_password_prompt: Callable[[int, str], Awaitable[None]] | None = None
         self._on_sudo_prompt: (
@@ -78,12 +80,23 @@ class RemoteMountManager:
         self._stage_refcounts: dict[str, int] = {}
         self._onboarding_locks: dict[str, asyncio.Lock] = {}
         self._password_prompt_locks: dict[int, asyncio.Lock] = {}
+        self._bg_tasks: set[asyncio.Task[Path]] = set()
+
+    def _on_bg_task_done(self, task: asyncio.Task[Path]) -> None:
+        self._bg_tasks.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).error(
+                    "RemoteMountManager background task failed"
+                )
 
     def bind_security_gateways(
         self,
         vault: FernetVault,
         cred_repo: SshCredentialRepository,
         host_repo: RemoteHostRepository,
+        identity_repo: SshIdentityRepository,
         topic_repo: TopicRepository,
         on_password_prompt: Callable[[int, str], Awaitable[None]],
         on_sudo_prompt: Callable[[int, str, str, str, str], Awaitable[None]],
@@ -91,6 +104,7 @@ class RemoteMountManager:
         self._vault = vault
         self._cred_repo = cred_repo
         self._host_repo = host_repo
+        self._identity_repo = identity_repo
         self._topic_repo = topic_repo
         self._on_password_prompt = on_password_prompt
         self._on_sudo_prompt = on_sudo_prompt
@@ -733,6 +747,64 @@ class RemoteMountManager:
                 cred = await self._cred_repo.mark_key_provisioned(cred_key, True)
             return resolved_target, cred
 
+    async def _find_registered_host(
+        self, host_part: str, candidate_targets: tuple[str, ...]
+    ) -> RemoteHost | None:
+        if self._host_repo is None:
+            return None
+        match_keys = {host_part, *candidate_targets}
+        for host in await self._host_repo.list_hosts():
+            if host.alias in match_keys or host.hostname_or_ip in match_keys:
+                return host
+        return None
+
+    async def _resolve_identity_sudo_password(
+        self, host: RemoteHost | None
+    ) -> str | None:
+        if host is None or self._vault is None:
+            return None
+        identity = None
+        if host.identity_id is not None and self._identity_repo is not None:
+            identity = await self._identity_repo.get_by_id(host.identity_id)
+        enc = SshIdentityRepository.resolve_sudo_password_enc(host, identity)
+        if enc is None:
+            return None
+        return self._vault.decrypt_text(enc)
+
+    async def _request_sudo_approval(
+        self,
+        topic_id: int,
+        resolved_target: str,
+        action_summary: str,
+        diff_or_cmd_preview: str,
+    ) -> None:
+        if self._on_sudo_prompt is None:
+            raise RemoteMountError("Sudo approval callback is not configured.")
+        req_id = uuid4().hex[:12]
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[str] = loop.create_future()
+        self._pending_sudo[req_id] = (topic_id, fut)
+        await self._on_sudo_prompt(
+            topic_id, req_id, resolved_target, action_summary, diff_or_cmd_preview
+        )
+        try:
+            decision = await asyncio.wait_for(
+                fut,
+                timeout=self._cfg.remotes.interactive_approval_timeout_sec,
+            )
+        except TimeoutError as exc:
+            self._pending_sudo.pop(req_id, None)
+            raise RemoteMountError(
+                f"Timed out waiting for sudo approval on '{resolved_target}'."
+            ) from exc
+
+        if decision == "deny":
+            raise RemoteMountError(
+                f"Sudo operation on '{resolved_target}' was rejected by the owner in Telegram."
+            )
+        if decision == "carte_blanche" and self._topic_repo is not None:
+            await self._topic_repo.set_sudo_carte_blanche(topic_id, True)
+
     async def authorize_sudo_operation(
         self,
         topic_id: int,
@@ -741,48 +813,44 @@ class RemoteMountManager:
         action_summary: str,
         diff_or_cmd_preview: str,
     ) -> tuple[str, str, bool]:
-        resolved_target, cred = await self.ensure_target_access(
-            topic_id, raw_target, explicit_port
-        )
         ssh_user, host_part, port, cred_key, candidate_targets = (
             await self._resolve_ssh_target_details(raw_target, explicit_port)
+        )
+        reg_host = await self._find_registered_host(host_part, candidate_targets)
+        if (
+            reg_host is not None
+            and reg_host.privilege_mode == HostPrivilegeMode.UNPRIVILEGED_ONLY
+        ):
+            raise RemoteMountError(
+                f"Host '{reg_host.alias}' is configured as unprivileged_only; sudo operations are forbidden."
+            )
+
+        resolved_target, cred = await self.ensure_target_access(
+            topic_id, raw_target, explicit_port
         )
         if ssh_user == "root":
             return resolved_target, "", True
 
-        carte_blanche = False
-        if self._topic_repo is not None:
+        carte_blanche = reg_host is not None and reg_host.sudo_auto_approve
+        if not carte_blanche and self._topic_repo is not None:
             topic = await self._topic_repo.get_topic(topic_id)
             if topic is not None:
                 carte_blanche = topic.sudo_carte_blanche
 
         if not carte_blanche:
-            if self._on_sudo_prompt is None:
-                raise RemoteMountError("Sudo approval callback is not configured.")
-            req_id = uuid4().hex[:12]
-            loop = asyncio.get_running_loop()
-            fut: asyncio.Future[str] = loop.create_future()
-            self._pending_sudo[req_id] = (topic_id, fut)
-            await self._on_sudo_prompt(
-                topic_id, req_id, resolved_target, action_summary, diff_or_cmd_preview
+            await self._request_sudo_approval(
+                topic_id, resolved_target, action_summary, diff_or_cmd_preview
             )
-            try:
-                decision = await asyncio.wait_for(
-                    fut,
-                    timeout=self._cfg.remotes.interactive_approval_timeout_sec,
-                )
-            except TimeoutError as exc:
-                self._pending_sudo.pop(req_id, None)
-                raise RemoteMountError(
-                    f"Timed out waiting for sudo approval on '{resolved_target}'."
-                ) from exc
 
-            if decision == "deny":
-                raise RemoteMountError(
-                    f"Sudo operation on '{resolved_target}' was rejected by the owner in Telegram."
-                )
-            if decision == "carte_blanche" and self._topic_repo is not None:
-                await self._topic_repo.set_sudo_carte_blanche(topic_id, True)
+        if (
+            reg_host is not None
+            and reg_host.privilege_mode == HostPrivilegeMode.SUDO_NOPASSWD
+        ):
+            return resolved_target, "", False
+
+        identity_pass = await self._resolve_identity_sudo_password(reg_host)
+        if identity_pass is not None:
+            return resolved_target, identity_pass, False
 
         if cred is None and self._cred_repo is not None:
             cred = await self._cred_repo.get_credential(cred_key)
@@ -799,7 +867,7 @@ class RemoteMountManager:
             )
             if self._vault is not None and self._cred_repo is not None:
                 enc = self._vault.encrypt_text(entered_pass)
-                cred = await self._cred_repo.upsert_credential(
+                await self._cred_repo.upsert_credential(
                     credential_key=cred_key,
                     ssh_user=ssh_user,
                     host_target=host_part,
@@ -1763,7 +1831,9 @@ class RemoteMountManager:
                     "qm",
                 )
             ):
-                asyncio.create_task(self.sync_host_telemetry_and_rules(host))
+                sync_task = asyncio.create_task(self.sync_host_telemetry_and_rules(host))
+                self._bg_tasks.add(sync_task)
+                sync_task.add_done_callback(self._on_bg_task_done)
 
         return {
             "host": host.alias if host is not None else "local_scratch",

@@ -446,4 +446,37 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_cp_hosts_update_rtk_all="🔄 Update RTK on All Hosts",
     cp_toast_rtk_batch_started="⏳ Checking and updating RTK across all hosts...",
     cp_rtk_batch_summary="✅ **Batch RTK update complete:** checked `{checked}`, updated `{updated}`.",
+    btn_cp_ssh_identities="👤 SSH Profiles",
+    btn_cp_hosts_batch_add="➕ Batch Add Hosts",
+    cp_id_menu_title="👤 SSH Profiles (Identities)",
+    cp_id_menu_empty="No saved SSH profiles yet. Create a profile to batch-import servers.",
+    cp_id_row_line="- `{slug}` → `{username}` | sudo: {sudo_state}",
+    cp_id_sudo_set="🔐 saved",
+    cp_id_sudo_unset="—",
+    btn_cp_id_add="➕ New SSH Profile",
+    btn_cp_id_delete="🗑 {slug}",
+    cp_id_add_prompt=(
+        "Send a single line: `slug username [sudo_password]`\n\n"
+        "Example: `homelab macsurmak` or `homelab macsurmak MySecretPass`\n"
+        "🔒 *Your message will be automatically deleted from chat right after processing.*"
+    ),
+    cp_id_saved_ok="✅ SSH profile `{slug}` (`{username}`) saved.",
+    cp_id_invalid_format="❌ Invalid format. Provide at least 2 tokens: `slug username [sudo_password]`.",
+    cp_id_deleted="🗑 Profile `{slug}` deleted.",
+    cp_batch_pick_id_title="➕ Batch Import Hosts",
+    cp_batch_no_identities="Create at least one SSH profile first, then import servers.",
+    cp_batch_input_prompt=(
+        "Selected profile: `{slug}` (`{username}`).\n\n"
+        "Send servers (one per line):\n"
+        "`alias hostname [port] [jump_host]`\n\n"
+        "Example:\n"
+        "`pve-media 192.168.10.50`\n"
+        "`bigcomp 192.168.1.100 22 b650mt`"
+    ),
+    cp_batch_probing_status="⏳ Concurrently probing SSH reachability, privileges, and RTK for `{count}` hosts...",
+    cp_batch_receipt_title="📋 Host Import Receipt",
+    cp_batch_row_ok="- ✅ `{alias}` (`{target}`) — `{priv}` · `{arch}` · RTK: {rtk}",
+    cp_batch_row_auth_fail="- 🔑 `{alias}` (`{target}`) — key not authorized (`ssh-copy-id -i ~/.ssh/id_ed25519.pub -p {port} {user}@{host}`)",
+    cp_batch_row_unreachable="- ❌ `{alias}` (`{target}`) — `{detail}`",
+    cp_batch_invalid_input="❌ No valid host lines found. Format: `alias hostname [port] [jump_host]`.",
 )

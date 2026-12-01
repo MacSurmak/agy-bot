@@ -116,13 +116,20 @@ class TelegramEventRouter:
         self._ws_ui = workspace_ui
         self._ack_tasks: set[asyncio.Task[None]] = set()
 
+    def _on_ack_task_done(self, task: asyncio.Task[None]) -> None:
+        self._ack_tasks.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).warning("Instant callback ACK task failed")
+
     def _fire_instant_ack(self, event: events.CallbackQuery.Event) -> None:
         async def _ack() -> None:
             await event.answer()
 
         task = asyncio.create_task(_ack())
         self._ack_tasks.add(task)
-        task.add_done_callback(self._ack_tasks.discard)
+        task.add_done_callback(self._on_ack_task_done)
 
     def register_handlers(self) -> None:
         self._client.add_event_handler(

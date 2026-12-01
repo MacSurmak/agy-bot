@@ -256,6 +256,15 @@ class WorkspaceTopicUI:
         self._staged_media_msg_ids: dict[int, int] = {}
         self._bg_tasks: set[asyncio.Task[None]] = set()
         self._flush_staged_cb: Callable[[int, str], Awaitable[bool]] | None = None
+        self._clear_staged_cb: Callable[[int], Awaitable[int]] | None = None
+        self._active_turn_msg_cb: Callable[[int, int | None], None] | None = None
+
+    def _on_bg_task_done(self, task: asyncio.Task[None]) -> None:
+        self._bg_tasks.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.opt(exception=exc).error("WorkspaceTopicUI background task failed")
 
     def _spawn_bg_task(self, coro: Awaitable[None]) -> None:
         async def _runner() -> None:
@@ -263,9 +272,7 @@ class WorkspaceTopicUI:
 
         task = asyncio.create_task(_runner())
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
-        self._clear_staged_cb: Callable[[int], Awaitable[int]] | None = None
-        self._active_turn_msg_cb: Callable[[int, int | None], None] | None = None
+        task.add_done_callback(self._on_bg_task_done)
 
     def _get_topic_lock(self, topic_id: int) -> asyncio.Lock:
         if topic_id not in self._topic_locks:

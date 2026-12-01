@@ -624,6 +624,20 @@ class RemoteHostRepository:
             await session.flush()
             return _map_remote_host(row)
 
+    async def set_host_identity(
+        self, alias: str, identity_id: int | None
+    ) -> RemoteHost:
+        async with self._db.session() as session:
+            stmt = select(RemoteHostRow).where(RemoteHostRow.alias == alias)
+            row = (await session.scalars(stmt)).first()
+            if row is None:
+                raise DatabaseIntegrityError(
+                    f"RemoteHost alias='{alias}' does not exist."
+                )
+            row.identity_id = identity_id
+            await session.flush()
+            return _map_remote_host(row)
+
     async def update_rule_file_path(
         self, alias: str, new_rule_file_path: str
     ) -> RemoteHost:
