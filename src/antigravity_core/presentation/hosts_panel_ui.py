@@ -12,7 +12,7 @@ from telethon.tl.custom import Button
 from antigravity_core.config.static_config import StaticConfig
 from antigravity_core.domain.enums import HostArch, RtkPolicy
 from antigravity_core.domain.models import RemoteHost
-from antigravity_core.infrastructure.agy_runtime.bootstrapper import (
+from antigravity_core.infrastructure.agy_runtime.environment_bootstrap import (
     AgyEnvironmentBootstrapper,
 )
 from antigravity_core.infrastructure.crypto.fernet_vault import FernetVault
