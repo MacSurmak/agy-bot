@@ -459,4 +459,12 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_batch_row_auth_fail="- 🔑 `{alias}` (`{target}`) — key not authorized (`ssh-copy-id -i ~/.ssh/id_ed25519.pub -p {port} {user}@{host}`)",
     cp_batch_row_unreachable="- ❌ `{alias}` (`{target}`) — `{detail}`",
     cp_batch_invalid_input="❌ No valid host lines found. Format: `alias hostname [port] [jump_host]`.",
+    sudo_profile_missing_card=(
+        "⏸ **Waiting for SSH Profile for `{target}`**\n"
+        "No `sudo` password is configured for user `{ssh_user}`.\n"
+        "Add a profile `<slug> {ssh_user} <password>` in **#Control-Panel → Servers → SSH Profiles**, then click below:"
+    ),
+    btn_sudo_profile_retry="🔄 Check & Continue",
+    sudo_profile_retry_ack="🔄 Checking SSH profile for `{target}`...",
+    sudo_profile_cancelled_status="❌ **Cancelled:** waiting for SSH profile for `{target}`.",
 )

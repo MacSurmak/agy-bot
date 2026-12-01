@@ -342,6 +342,37 @@ class WorkspaceTopicUI:
             buttons=build_sudo_approval_keyboard(lex, topic_id, request_id),
         )
 
+    async def send_sudo_profile_wait_prompt(
+        self,
+        topic_id: int,
+        request_id: str,
+        target_label: str,
+        ssh_user: str,
+    ) -> None:
+        settings = await self._settings_repo.load_settings()
+        lex = get_lexicon(settings.ui_language)
+        self._sudo_prompt_meta[request_id] = (target_label, ssh_user)
+        await self._client.send_message(
+            entity=self._cfg.telegram.forum_chat_id,
+            message=lex.sudo_profile_missing_card.format(
+                target=target_label,
+                ssh_user=ssh_user,
+            ),
+            reply_to=topic_id,
+            buttons=[
+                [
+                    Button.inline(
+                        lex.btn_sudo_profile_retry,
+                        f"ws:sudo_retry:{topic_id}:{request_id}".encode("ascii"),
+                    ),
+                    Button.inline(
+                        lex.btn_sudo_reject,
+                        f"ws:sudo_wait_no:{topic_id}:{request_id}".encode("ascii"),
+                    ),
+                ]
+            ],
+        )
+
     async def initialize_created_topic(self, topic_id: int, assigned_dir: str) -> None:
         with as_agent_identity(self._cfg.paths):
             Path(assigned_dir).mkdir(parents=True, exist_ok=True)
@@ -1240,6 +1271,26 @@ class WorkspaceTopicUI:
             else:
                 status_text = lex.sudo_rejected_status.format(
                     action_summary=summary_lbl, target=target_lbl
+                )
+            await event.edit(status_text, buttons=None)
+            return True
+
+        if action in ("sudo_retry", "sudo_wait_no") and len(parts) >= _SUDO_CB_MIN_PARTS:
+            await event.answer()
+            req_id = parts[3]
+            meta = (
+                self._sudo_prompt_meta.pop(req_id)
+                if req_id in self._sudo_prompt_meta
+                else ("remote", "user")
+            )
+            target_lbl, _user_lbl = meta
+            if action == "sudo_retry":
+                self._mount_mgr.resolve_sudo_approval(req_id, "retry")
+                status_text = lex.sudo_profile_retry_ack.format(target=target_lbl)
+            else:
+                self._mount_mgr.resolve_sudo_approval(req_id, "deny")
+                status_text = lex.sudo_profile_cancelled_status.format(
+                    target=target_lbl
                 )
             await event.edit(status_text, buttons=None)
             return True

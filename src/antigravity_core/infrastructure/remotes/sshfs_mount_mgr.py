@@ -70,6 +70,9 @@ class RemoteMountManager:
         self._on_sudo_prompt: (
             Callable[[int, str, str, str, str], Awaitable[None]] | None
         ) = None
+        self._on_sudo_profile_wait: (
+            Callable[[int, str, str, str], Awaitable[None]] | None
+        ) = None
         self._pending_sudo: dict[str, tuple[int, asyncio.Future[str]]] = {}
         self._staged_baselines: dict[tuple[int, str], _StagedFileBaseline] = {}
         self._stage_locks: dict[str, asyncio.Lock] = {}
@@ -94,6 +97,7 @@ class RemoteMountManager:
         identity_repo: SshIdentityRepository,
         topic_repo: TopicRepository,
         on_sudo_prompt: Callable[[int, str, str, str, str], Awaitable[None]],
+        on_sudo_profile_wait: Callable[[int, str, str, str], Awaitable[None]],
     ) -> None:
         self._vault = vault
         self._cred_repo = cred_repo
@@ -101,6 +105,7 @@ class RemoteMountManager:
         self._identity_repo = identity_repo
         self._topic_repo = topic_repo
         self._on_sudo_prompt = on_sudo_prompt
+        self._on_sudo_profile_wait = on_sudo_profile_wait
 
     def cancel_topic_prompts(self, topic_id: int) -> None:
         stale_reqs = [
@@ -653,6 +658,85 @@ class RemoteMountManager:
         if decision == "carte_blanche" and self._topic_repo is not None:
             await self._topic_repo.set_sudo_carte_blanche(topic_id, True)
 
+    async def _resolve_effective_sudo_password(
+        self,
+        reg_host: RemoteHost | None,
+        ssh_user: str,
+        cred: SshCredential | None,
+        cred_key: str,
+        candidate_targets: tuple[str, ...],
+        port: int,
+    ) -> str | None:
+        identity_pass = await self._resolve_identity_sudo_password(reg_host, ssh_user)
+        if identity_pass is not None:
+            return identity_pass
+        active_cred = cred
+        if active_cred is None and self._cred_repo is not None:
+            active_cred = await self._cred_repo.get_credential(cred_key)
+        if active_cred is None and self._cred_repo is not None:
+            active_cred = await self._cred_repo.find_matching_credential(
+                ssh_user=ssh_user,
+                candidate_targets=candidate_targets,
+                ssh_port=port,
+            )
+        if active_cred is None or self._vault is None:
+            return None
+        return self._vault.decrypt_text(active_cred.encrypted_password)
+
+    async def _wait_for_sudo_profile_password(
+        self,
+        topic_id: int,
+        resolved_target: str,
+        ssh_user: str,
+        host_part: str,
+        cred_key: str,
+        candidate_targets: tuple[str, ...],
+        port: int,
+        require_first_pause: bool,
+    ) -> str:
+        if self._on_sudo_profile_wait is None:
+            raise RemoteMountError(
+                f"No sudo password is configured for '{resolved_target}' and profile wait callback is not bound."
+            )
+        must_wait = require_first_pause
+        while True:
+            if not must_wait:
+                refreshed_host = await self._find_registered_host(
+                    host_part, candidate_targets
+                )
+                found_pass = await self._resolve_effective_sudo_password(
+                    refreshed_host,
+                    ssh_user,
+                    None,
+                    cred_key,
+                    candidate_targets,
+                    port,
+                )
+                if found_pass is not None:
+                    return found_pass
+            must_wait = False
+            req_id = uuid4().hex[:12]
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[str] = loop.create_future()
+            self._pending_sudo[req_id] = (topic_id, fut)
+            await self._on_sudo_profile_wait(
+                topic_id, req_id, resolved_target, ssh_user
+            )
+            try:
+                decision = await asyncio.wait_for(
+                    fut,
+                    timeout=self._cfg.remotes.interactive_approval_timeout_sec,
+                )
+            except TimeoutError as exc:
+                self._pending_sudo.pop(req_id, None)
+                raise RemoteMountError(
+                    f"Timed out waiting for SSH profile for '{resolved_target}'."
+                ) from exc
+            if decision == "deny":
+                raise RemoteMountError(
+                    f"Sudo operation on '{resolved_target}' was cancelled while waiting for SSH profile."
+                )
+
     async def authorize_sudo_operation(
         self,
         topic_id: int,
@@ -679,6 +763,28 @@ class RemoteMountManager:
         if ssh_user == "root":
             return resolved_target, "", True
 
+        is_nopasswd = (
+            reg_host is not None
+            and reg_host.privilege_mode == HostPrivilegeMode.SUDO_NOPASSWD
+        )
+        sudo_password = ""
+        if not is_nopasswd:
+            resolved_pass = await self._resolve_effective_sudo_password(
+                reg_host, ssh_user, cred, cred_key, candidate_targets, port
+            )
+            if resolved_pass is None:
+                resolved_pass = await self._wait_for_sudo_profile_password(
+                    topic_id=topic_id,
+                    resolved_target=resolved_target,
+                    ssh_user=ssh_user,
+                    host_part=host_part,
+                    cred_key=cred_key,
+                    candidate_targets=candidate_targets,
+                    port=port,
+                    require_first_pause=True,
+                )
+            sudo_password = resolved_pass
+
         carte_blanche = reg_host is not None and reg_host.sudo_auto_approve
         if not carte_blanche and self._topic_repo is not None:
             topic = await self._topic_repo.get_topic(topic_id)
@@ -690,35 +796,7 @@ class RemoteMountManager:
                 topic_id, resolved_target, action_summary, diff_or_cmd_preview
             )
 
-        if (
-            reg_host is not None
-            and reg_host.privilege_mode == HostPrivilegeMode.SUDO_NOPASSWD
-        ):
-            return resolved_target, "", False
-
-        identity_pass = await self._resolve_identity_sudo_password(reg_host, ssh_user)
-        if identity_pass is not None:
-            return resolved_target, identity_pass, False
-
-        if cred is None and self._cred_repo is not None:
-            cred = await self._cred_repo.get_credential(cred_key)
-        if cred is None and self._cred_repo is not None:
-            cred = await self._cred_repo.find_matching_credential(
-                ssh_user=ssh_user,
-                candidate_targets=candidate_targets,
-                ssh_port=port,
-            )
-
-        if cred is None:
-            raise RemoteMountError(
-                f"No sudo password is configured for '{resolved_target}'. "
-                f"Create or update an SSH Profile in #Control-Panel -> SSH Profiles "
-                f"(format: <slug> {ssh_user} <sudo_password>)."
-            )
-
-        if self._vault is None:
-            raise RemoteMountError("FernetVault is not initialized.")
-        return resolved_target, self._vault.decrypt_text(cred.encrypted_password), False
+        return resolved_target, sudo_password, False
 
     async def invalidate_and_reprompt_sudo_password(
         self,
@@ -726,8 +804,7 @@ class RemoteMountManager:
         raw_target: str,
         explicit_port: int,
     ) -> tuple[str, str]:
-        """Deletes a rejected cached sudo password and fails fast without interactive chat prompts."""
-        _ = topic_id
+        """Deletes a rejected cached sudo password and pauses until the owner updates the SSH profile."""
         ssh_user, host_part, port, cred_key, candidate_targets = (
             await self._resolve_ssh_target_details(raw_target, explicit_port)
         )
@@ -737,10 +814,17 @@ class RemoteMountManager:
             for cand in candidate_targets:
                 await self._cred_repo.delete_credential(f"{ssh_user}@{cand}:{port}")
 
-        raise RemoteMountError(
-            f"Saved sudo password for '{resolved_target}' was rejected. "
-            f"Update the SSH Profile password in #Control-Panel -> SSH Profiles."
+        updated_pass = await self._wait_for_sudo_profile_password(
+            topic_id=topic_id,
+            resolved_target=resolved_target,
+            ssh_user=ssh_user,
+            host_part=host_part,
+            cred_key=cred_key,
+            candidate_targets=candidate_targets,
+            port=port,
+            require_first_pause=True,
         )
+        return resolved_target, updated_pass
 
     async def probe_remote_tools(self, host: RemoteHost) -> dict[str, bool]:
         """Checks whether rtk, rg, fd, tree, and code-review-graph are available on a remote host."""

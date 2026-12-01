@@ -219,6 +219,7 @@ async def run_service(static_config: StaticConfig) -> None:
         identity_repo=identity_repo,
         topic_repo=topic_repo,
         on_sudo_prompt=workspace_ui.send_sudo_approval_prompt,
+        on_sudo_profile_wait=workspace_ui.send_sudo_profile_wait_prompt,
     )
 
     scheduler_service = TemporalSchedulerService(

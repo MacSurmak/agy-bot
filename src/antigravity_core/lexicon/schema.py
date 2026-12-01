@@ -372,3 +372,9 @@ class UiLexicon:
     cp_batch_row_auth_fail: str
     cp_batch_row_unreachable: str
     cp_batch_invalid_input: str
+
+    # Sudo Profile Wait Gate
+    sudo_profile_missing_card: str
+    btn_sudo_profile_retry: str
+    sudo_profile_retry_ack: str
+    sudo_profile_cancelled_status: str

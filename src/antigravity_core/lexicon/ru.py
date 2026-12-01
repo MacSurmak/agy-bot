@@ -466,4 +466,12 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_batch_row_auth_fail="- 🔑 `{alias}` (`{target}`) — ключ не авторизован (`ssh-copy-id -i ~/.ssh/id_ed25519.pub -p {port} {user}@{host}`)",
     cp_batch_row_unreachable="- ❌ `{alias}` (`{target}`) — `{detail}`",
     cp_batch_invalid_input="❌ Не найдено корректных строк. Формат: `alias hostname [port] [jump_host]`.",
+    sudo_profile_missing_card=(
+        "⏸ **Ожидание профиля SSH для `{target}`**\n"
+        "Для пользователя `{ssh_user}` не задан `sudo`-пароль.\n"
+        "Добавьте профиль `<slug> {ssh_user} <пароль>` в **#Control-Panel → Серверы → Профили SSH**, затем нажмите кнопку ниже:"
+    ),
+    btn_sudo_profile_retry="🔄 Проверить и продолжить",
+    sudo_profile_retry_ack="🔄 Проверяю профиль SSH для `{target}`...",
+    sudo_profile_cancelled_status="❌ **Отменено:** ожидание профиля SSH для `{target}`.",
 )
