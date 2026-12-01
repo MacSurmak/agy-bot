@@ -1,7 +1,6 @@
 import asyncio
 import difflib
 import os
-import secrets
 import shlex
 import shutil
 import signal
@@ -33,7 +32,6 @@ from antigravity_core.infrastructure.process_ownership import (
 )
 
 _AI_NOTES_MARKER: Final[str] = "<!-- AI_NOTES_START -->"
-KEY_ONLY_SENTINEL: Final[str] = "__AGY_KEY_ONLY_READY__"
 
 MAX_REMOTE_STAGE_FILE_BYTES: Final[int] = 2_097_152
 _LS_LA_MIN_COLUMNS: Final[int] = 9
@@ -69,17 +67,14 @@ class RemoteMountManager:
         self._host_repo: RemoteHostRepository | None = None
         self._identity_repo: SshIdentityRepository | None = None
         self._topic_repo: TopicRepository | None = None
-        self._on_password_prompt: Callable[[int, str], Awaitable[None]] | None = None
         self._on_sudo_prompt: (
             Callable[[int, str, str, str, str], Awaitable[None]] | None
         ) = None
-        self._pending_passwords: dict[int, tuple[str, asyncio.Future[str]]] = {}
         self._pending_sudo: dict[str, tuple[int, asyncio.Future[str]]] = {}
         self._staged_baselines: dict[tuple[int, str], _StagedFileBaseline] = {}
         self._stage_locks: dict[str, asyncio.Lock] = {}
         self._stage_refcounts: dict[str, int] = {}
         self._onboarding_locks: dict[str, asyncio.Lock] = {}
-        self._password_prompt_locks: dict[int, asyncio.Lock] = {}
         self._bg_tasks: set[asyncio.Task[Path]] = set()
 
     def _on_bg_task_done(self, task: asyncio.Task[Path]) -> None:
@@ -98,7 +93,6 @@ class RemoteMountManager:
         host_repo: RemoteHostRepository,
         identity_repo: SshIdentityRepository,
         topic_repo: TopicRepository,
-        on_password_prompt: Callable[[int, str], Awaitable[None]],
         on_sudo_prompt: Callable[[int, str, str, str, str], Awaitable[None]],
     ) -> None:
         self._vault = vault
@@ -106,29 +100,9 @@ class RemoteMountManager:
         self._host_repo = host_repo
         self._identity_repo = identity_repo
         self._topic_repo = topic_repo
-        self._on_password_prompt = on_password_prompt
         self._on_sudo_prompt = on_sudo_prompt
 
-    def has_pending_password_prompt(self, topic_id: int) -> bool:
-        if topic_id not in self._pending_passwords:
-            return False
-        _target, fut = self._pending_passwords[topic_id]
-        return not fut.done()
-
-    def submit_password_from_telegram(self, topic_id: int, raw_password: str) -> bool:
-        if topic_id not in self._pending_passwords:
-            return False
-        _target, fut = self._pending_passwords.pop(topic_id)
-        if not fut.done():
-            fut.set_result(raw_password.strip())
-            return True
-        return False
-
     def cancel_topic_prompts(self, topic_id: int) -> None:
-        if topic_id in self._pending_passwords:
-            _target, fut = self._pending_passwords.pop(topic_id)
-            if not fut.done():
-                fut.cancel()
         stale_reqs = [
             req_id
             for req_id, (tid, _fut) in self._pending_sudo.items()
@@ -507,97 +481,6 @@ class RemoteMountManager:
         stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
         return proc.returncode == 0, stderr_text
 
-    async def _provision_key_with_password(
-        self, resolved_target: str, port: int, password: str, jump_host: str
-    ) -> bool:
-        pub_key = await self.ensure_local_ssh_keypair()
-        ssh_root = self._cfg.paths.ssh_config_dir.parent
-        askpass_script = ssh_root / f".askpass_{secrets.token_hex(12)}.sh"
-        script_body = f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(password)}\n"
-        with as_agent_identity(self._cfg.paths):
-            ssh_root.mkdir(parents=True, exist_ok=True)
-            askpass_script.write_text(script_body, encoding="utf-8")
-            os.chmod(askpass_script, 0o700)
-
-        env = {
-            **self._internal_ssh_env(),
-            "SSH_ASKPASS": str(askpass_script),
-            "SSH_ASKPASS_REQUIRE": "force",
-            "DISPLAY": "antigravity:0",
-            "LC_ALL": "C",
-        }
-        remote_install_cmd = (
-            "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-            f"(grep -qxF {shlex.quote(pub_key)} ~/.ssh/authorized_keys 2>/dev/null || "
-            f"printf '%s\\n' {shlex.quote(pub_key)} >> ~/.ssh/authorized_keys) && "
-            "chmod 600 ~/.ssh/authorized_keys"
-        )
-        jump_args = ["-J", jump_host] if jump_host else []
-        agent_uid, agent_gid = agent_exec_identity(self._cfg.paths)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "/usr/bin/ssh",
-                *jump_args,
-                "-o",
-                "BatchMode=no",
-                "-o",
-                "ControlMaster=no",
-                "-o",
-                "ControlPath=none",
-                "-o",
-                "PubkeyAuthentication=no",
-                "-o",
-                "PreferredAuthentications=keyboard-interactive,password",
-                "-o",
-                "NumberOfPasswordPrompts=1",
-                "-o",
-                f"ConnectTimeout={self._cfg.remotes.ssh_connect_timeout_sec}",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-p",
-                str(port),
-                resolved_target,
-                remote_install_cmd,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-                user=agent_uid,
-                group=agent_gid,
-                start_new_session=True,
-            )
-            await proc.communicate()
-            return proc.returncode == 0
-        finally:
-            if askpass_script.exists():
-                askpass_script.unlink()
-
-    async def _request_password_from_owner(
-        self, topic_id: int, target_label: str
-    ) -> str:
-        if self._on_password_prompt is None:
-            raise RemoteMountError(
-                f"SSH key is not provisioned for '{target_label}' and interactive prompt callback is not bound."
-            )
-        if topic_id not in self._password_prompt_locks:
-            self._password_prompt_locks[topic_id] = asyncio.Lock()
-        async with self._password_prompt_locks[topic_id]:
-            loop = asyncio.get_running_loop()
-            fut: asyncio.Future[str] = loop.create_future()
-            self._pending_passwords[topic_id] = (target_label, fut)
-            try:
-                await self._on_password_prompt(topic_id, target_label)
-                return await asyncio.wait_for(
-                    fut,
-                    timeout=self._cfg.remotes.interactive_approval_timeout_sec,
-                )
-            except TimeoutError as exc:
-                raise RemoteMountError(
-                    f"Timed out waiting for SSH password for '{target_label}' in Telegram."
-                ) from exc
-            finally:
-                self._pending_passwords.pop(topic_id, None)
-
     async def ensure_target_access(
         self, topic_id: int, raw_target: str, explicit_port: int
     ) -> tuple[str, SshCredential | None]:
@@ -714,17 +597,27 @@ class RemoteMountManager:
         return None
 
     async def _resolve_identity_sudo_password(
-        self, host: RemoteHost | None
+        self, host: RemoteHost | None, ssh_user: str
     ) -> str | None:
-        if host is None or self._vault is None:
+        if self._vault is None:
             return None
-        identity = None
-        if host.identity_id is not None and self._identity_repo is not None:
-            identity = await self._identity_repo.get_by_id(host.identity_id)
-        enc = SshIdentityRepository.resolve_sudo_password_enc(host, identity)
-        if enc is None:
-            return None
-        return self._vault.decrypt_text(enc)
+        if host is not None:
+            identity = None
+            if host.identity_id is not None and self._identity_repo is not None:
+                identity = await self._identity_repo.get_by_id(host.identity_id)
+            enc = SshIdentityRepository.resolve_sudo_password_enc(host, identity)
+            if enc is not None:
+                return self._vault.decrypt_text(enc)
+        if self._identity_repo is not None:
+            matching = [
+                ident
+                for ident in await self._identity_repo.list_identities()
+                if ident.username == ssh_user
+                and ident.default_sudo_password_enc is not None
+            ]
+            if len(matching) == 1 and matching[0].default_sudo_password_enc is not None:
+                return self._vault.decrypt_text(matching[0].default_sudo_password_enc)
+        return None
 
     async def _request_sudo_approval(
         self,
@@ -803,7 +696,7 @@ class RemoteMountManager:
         ):
             return resolved_target, "", False
 
-        identity_pass = await self._resolve_identity_sudo_password(reg_host)
+        identity_pass = await self._resolve_identity_sudo_password(reg_host, ssh_user)
         if identity_pass is not None:
             return resolved_target, identity_pass, False
 
@@ -817,20 +710,11 @@ class RemoteMountManager:
             )
 
         if cred is None:
-            entered_pass = await self._request_password_from_owner(
-                topic_id, resolved_target
+            raise RemoteMountError(
+                f"No sudo password is configured for '{resolved_target}'. "
+                f"Create or update an SSH Profile in #Control-Panel -> SSH Profiles "
+                f"(format: <slug> {ssh_user} <sudo_password>)."
             )
-            if self._vault is not None and self._cred_repo is not None:
-                enc = self._vault.encrypt_text(entered_pass)
-                await self._cred_repo.upsert_credential(
-                    credential_key=cred_key,
-                    ssh_user=ssh_user,
-                    host_target=host_part,
-                    ssh_port=port,
-                    encrypted_password=enc,
-                    key_provisioned=True,
-                )
-            return resolved_target, entered_pass, False
 
         if self._vault is None:
             raise RemoteMountError("FernetVault is not initialized.")
@@ -842,7 +726,8 @@ class RemoteMountManager:
         raw_target: str,
         explicit_port: int,
     ) -> tuple[str, str]:
-        """Deletes a rejected cached sudo password and asks the owner for the updated password."""
+        """Deletes a rejected cached sudo password and fails fast without interactive chat prompts."""
+        _ = topic_id
         ssh_user, host_part, port, cred_key, candidate_targets = (
             await self._resolve_ssh_target_details(raw_target, explicit_port)
         )
@@ -852,18 +737,10 @@ class RemoteMountManager:
             for cand in candidate_targets:
                 await self._cred_repo.delete_credential(f"{ssh_user}@{cand}:{port}")
 
-        entered_pass = await self._request_password_from_owner(topic_id, resolved_target)
-        if self._vault is not None and self._cred_repo is not None:
-            enc = self._vault.encrypt_text(entered_pass)
-            await self._cred_repo.upsert_credential(
-                credential_key=cred_key,
-                ssh_user=ssh_user,
-                host_target=host_part,
-                ssh_port=port,
-                encrypted_password=enc,
-                key_provisioned=True,
-            )
-        return resolved_target, entered_pass
+        raise RemoteMountError(
+            f"Saved sudo password for '{resolved_target}' was rejected. "
+            f"Update the SSH Profile password in #Control-Panel -> SSH Profiles."
+        )
 
     async def probe_remote_tools(self, host: RemoteHost) -> dict[str, bool]:
         """Checks whether rtk, rg, fd, tree, and code-review-graph are available on a remote host."""

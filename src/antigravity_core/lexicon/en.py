@@ -310,16 +310,6 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_ws_sudo_cb_off_to_on="🔒 Sudo: On-Demand ⇄ Grant Carte Blanche",
     ws_toast_sudo_cb_on="Full Sudo Carte Blanche enabled for this topic.",
     ws_toast_sudo_cb_off="Sudo Carte Blanche disabled (button confirmation active).",
-    ssh_password_prompt_card=(
-        "🔑 **First-Time Access to `{target}`**\n"
-        "Send the password for `{target}` as your next message in this topic.\n"
-        "• Your message will be **immediately deleted** from chat (bypassing AI).\n"
-        "• Password will be encrypted in PostgreSQL (`Fernet`) and the SSH key will be installed automatically."
-    ),
-    ssh_password_accepted_card=(
-        "✅ **Password for `{target}` received and encrypted!**\n"
-        "Message deleted from chat, installing SSH key and resuming operation..."
-    ),
     sudo_approval_prompt_card=(
         "🛡 **`sudo` Privilege Request on `{target}`**\n"
         "• **Action:** {action_summary}\n"
@@ -399,16 +389,6 @@ EN_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_host_tools_onboarding_done="✅ **Host `{alias}` onboarding complete.** Passport synced for the agent.",
     btn_cp_open_topic="💬 Open Topic",
     cp_topic_created_link_msg="✅ Created new topic: **{title}**",
-    btn_ws_ssh_key_only="🔑 Key-Only Host (Show SSH Key)",
-    btn_ws_ssh_key_ready="✅ Key Added, Continue",
-    ws_ssh_key_only_card=(
-        "🔑 **Authorize this bot SSH public key on `{target}`:**\n\n"
-        "```bash\n"
-        'mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo "{pub_key}" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\n'
-        "```\n\n"
-        "Click below once authorized:"
-    ),
-    ws_ssh_key_ready_ack="🔑 Verifying key-based SSH login to `{target}`...",
     ws_select_model_group_prompt="🧠 **Select Model Family** (active: `{current_model}`):",
     ws_select_model_variant_prompt="🧠 **Select Variant for `{family}`:**",
     btn_ws_model_group_item="{mark}🧠 {family} ({count})",

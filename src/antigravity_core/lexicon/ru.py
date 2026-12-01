@@ -317,16 +317,6 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     btn_ws_sudo_cb_off_to_on="🔐 Sudo: По запросу → Карт-бланш",
     ws_toast_sudo_cb_on="Включен полный карт-бланш Sudo для этого топика.",
     ws_toast_sudo_cb_off="Карт-бланш Sudo выключен (подтверждение по кнопке).",
-    ssh_password_prompt_card=(
-        "🔑 **Первый вход на сервер `{target}`**\n"
-        "Отправьте пароль для `{target}` следующим сообщением в этот топик.\n"
-        "• Сообщение будет **мгновенно удалено** из чата (в обход ИИ).\n"
-        "• Пароль зашифруется в БД (`Fernet`), а на сервер автоматически пропишется SSH-ключ."
-    ),
-    ssh_password_accepted_card=(
-        "✅ **Пароль для `{target}` получен и зашифрован!**\n"
-        "Сообщение удалено из чата, прописываю SSH-ключ и продолжаю выполнение..."
-    ),
     sudo_approval_prompt_card=(
         "🛡 **Запрос привилегий `sudo` на `{target}`**\n"
         "• **Действие:** {action_summary}\n"
@@ -406,16 +396,6 @@ RU_LEXICON: Final[UiLexicon] = UiLexicon(
     cp_host_tools_onboarding_done="✅ **Онбординг хоста `{alias}` завершён.** Паспорт синхронизирован и готов для агента.",
     btn_cp_open_topic="💬 Открыть топик",
     cp_topic_created_link_msg="✅ Создан новый диалог: **{title}**",
-    btn_ws_ssh_key_only="🔑 Только по ключу (показать SSH-ключ)",
-    btn_ws_ssh_key_ready="✅ Ключ добавлен, продолжить",
-    ws_ssh_key_only_card=(
-        "🔑 **Добавьте публичный SSH-ключ на `{target}`:**\n\n"
-        "```bash\n"
-        'mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo "{pub_key}" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\n'
-        "```\n\n"
-        "После добавления нажмите кнопку ниже:"
-    ),
-    ws_ssh_key_ready_ack="🔑 Проверяю подключение по SSH-ключу к `{target}`...",
     ws_select_model_group_prompt="🧠 **Выберите семейство моделей** (активна: `{current_model}`):",
     ws_select_model_variant_prompt="🧠 **Выберите вариант модели `{family}`:**",
     btn_ws_model_group_item="{mark}🧠 {family} ({count})",

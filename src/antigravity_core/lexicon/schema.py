@@ -250,8 +250,6 @@ class UiLexicon:
     btn_ws_sudo_cb_off_to_on: str
     ws_toast_sudo_cb_on: str
     ws_toast_sudo_cb_off: str
-    ssh_password_prompt_card: str
-    ssh_password_accepted_card: str
     sudo_approval_prompt_card: str
     btn_sudo_approve_once: str
     btn_sudo_grant_carte_blanche: str
@@ -314,10 +312,6 @@ class UiLexicon:
     cp_host_tools_onboarding_done: str
     btn_cp_open_topic: str
     cp_topic_created_link_msg: str
-    btn_ws_ssh_key_only: str
-    btn_ws_ssh_key_ready: str
-    ws_ssh_key_only_card: str
-    ws_ssh_key_ready_ack: str
 
     # Two-level Model Group Picker & In-Place Navigation
     ws_select_model_group_prompt: str

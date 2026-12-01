@@ -190,12 +190,6 @@ class TelegramEventRouter:
             await self._cp_ui.handle_text_input(event)
             return
 
-        if self._mount_mgr.has_pending_password_prompt(topic_id) and raw_text:
-            await message.delete()
-            self._mount_mgr.submit_password_from_telegram(topic_id, raw_text)
-            await self._ws_ui.acknowledge_password_received(topic_id)
-            return
-
         if raw_text.startswith("/") and message.media is None:
             handled = await self._ws_ui.handle_slash_command(topic_id, raw_text)
             if handled:

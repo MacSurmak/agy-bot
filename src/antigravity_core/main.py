@@ -218,7 +218,6 @@ async def run_service(static_config: StaticConfig) -> None:
         host_repo=host_repo,
         identity_repo=identity_repo,
         topic_repo=topic_repo,
-        on_password_prompt=workspace_ui.send_ssh_password_prompt,
         on_sudo_prompt=workspace_ui.send_sudo_approval_prompt,
     )
 
